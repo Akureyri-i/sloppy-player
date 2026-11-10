@@ -4,8 +4,8 @@
 
 # Sloppy Player
 
-**用 Roblox 吉他弹 MIDI 和 MusicXML 乐谱。**
-按游戏的六根弦编配，以毫秒级的时间精度演奏。
+**Roblox [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) 吉他自动演奏器，支持 MIDI 和 MusicXML 乐谱。**
+按吉他的六根弦编配，以毫秒级的时间精度演奏。
 
 [![Release](https://img.shields.io/github/v/release/Akureyri-i/sloppy-player?style=flat-square&color=4a4ed3)](https://github.com/Akureyri-i/sloppy-player/releases)
 [![Downloads](https://img.shields.io/github/downloads/Akureyri-i/sloppy-player/total?style=flat-square&color=4a4ed3)](https://github.com/Akureyri-i/sloppy-player/releases)
@@ -27,6 +27,10 @@
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.zh-CN.png">
   <img src="assets/hero-light.zh-CN.png" alt="Sloppy Player 主窗口：编配后的音符视图">
 </picture>
+
+## 为 Desert Bus 而做
+
+Sloppy Player 是为 Roblox 游戏 [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) 里的吉他做的。键位、余音长度和时序限制都只在这个游戏里设计和实测过。其他 Roblox 吉他游戏的键位可能不同，不在支持和测试范围内。
 
 ## 技术亮点
 
@@ -85,12 +89,12 @@
 1. 在 [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) 下载 `SloppyPlayer-1.1.0-win64.zip`，解压到任意位置。
 2. 运行 `SloppyPlayer.exe`，打开乐谱（或把文件拖进窗口）。
 3. 点「试听」听一遍编配结果。
-4. 按 **F1**，3 秒内切到 Roblox 并拿好吉他。**F2** 暂停，**F3** 停止。
+4. 按 **F1**，3 秒内切到 Desert Bus 并拿好吉他。**F2** 暂停，**F3** 停止。
 
 各项设置见[使用指南](USER_GUIDE.zh-CN.md)。
 
 > [!IMPORTANT]
-> Sloppy Player 会模拟键盘输入。使用前请自行了解 Roblox 及所在游戏的规则，风险自负。本项目与 Roblox 公司无关。
+> Sloppy Player 会模拟键盘输入。使用前请自行了解 Roblox 及所在游戏的规则，风险自负。本项目与 Roblox 公司及 Desert Bus 的开发者无关。
 
 ## 常见问题
 

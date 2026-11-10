@@ -4,8 +4,8 @@
 
 # Sloppy Player
 
-**Play MIDI and MusicXML scores on the Roblox guitar.**
-Arranged for the game's six strings, played with millisecond timing.
+**A MIDI and MusicXML guitar player for [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) on Roblox.**
+Arranged for the guitar's six strings, played with millisecond timing.
 
 [![Release](https://img.shields.io/github/v/release/Akureyri-i/sloppy-player?style=flat-square&color=4a4ed3)](https://github.com/Akureyri-i/sloppy-player/releases)
 [![Downloads](https://img.shields.io/github/downloads/Akureyri-i/sloppy-player/total?style=flat-square&color=4a4ed3)](https://github.com/Akureyri-i/sloppy-player/releases)
@@ -27,6 +27,10 @@ Arranged for the game's six strings, played with millisecond timing.
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
   <img src="assets/hero-light.png" alt="Sloppy Player main window: notes view with the arranged score">
 </picture>
+
+## Made for Desert Bus
+
+Sloppy Player is built for the guitar in [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus), a Roblox experience. Its key layout, note lengths and timing limits were designed and measured in that game only. Other Roblox guitar games may use a different layout and are not supported or tested.
 
 ## Highlights
 
@@ -85,12 +89,12 @@ Five colour schemes (Frost, Rice paper, Night, Amber, Neon) and seven languages:
 1. Download `SloppyPlayer-1.1.0-win64.zip` from [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) and unzip it anywhere.
 2. Run `SloppyPlayer.exe` and open a score (or drag it onto the window).
 3. Click **Listen** to hear the arrangement.
-4. Press **F1**, switch to Roblox within 3 seconds and hold the guitar. **F2** pauses, **F3** stops.
+4. Press **F1**, switch to Desert Bus within 3 seconds and hold the guitar. **F2** pauses, **F3** stops.
 
 The [user guide](USER_GUIDE.md) explains every setting.
 
 > [!IMPORTANT]
-> Sloppy Player simulates keyboard input. Check the rules of Roblox and of the experience you play in before using it; you use it at your own risk. This project is not affiliated with Roblox Corporation.
+> Sloppy Player simulates keyboard input. Check the rules of Roblox and of the experience you play in before using it; you use it at your own risk. This project is not affiliated with Roblox Corporation or the developers of Desert Bus.
 
 ## FAQ
 
