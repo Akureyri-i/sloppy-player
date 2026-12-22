@@ -6,7 +6,7 @@ reintroduce unreadable grey text.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import tempfile
 
@@ -62,10 +62,25 @@ PALETTES = {p.name: p for p in (
             notes=('#3ee0d0', '#ff5fa2', '#9a88ff', '#ffd166', '#5fb3ff', '#7ee081')),
 )}
 DEFAULT = 'frost'
+# Snowday's ice blue (accent, hover, label on it) for each palette: the whole window
+# takes it while Snowday is chosen, so the two games never look alike.
+SNOW = {'frost': ('#0a73a3', '#085f87', '#ffffff'), 'paper': ('#1f6a96', '#18577c', '#ffffff'),
+        'night': ('#63c4f0', '#88d3f5', '#05263a'), 'amber': ('#7cc7ea', '#9dd5ef', '#05263a'),
+        'neon': ('#a9c8ff', '#c3d8ff', '#0b1a3a')}
+# Snowday notes cut short by the next note on their string (light, dark palettes).
+CUT = {False: '#c2410c', True: '#fb923c'}
 
 
 def palette(name):
     return PALETTES.get(name, PALETTES[DEFAULT])
+
+
+def game_palette(p, game):
+    """The palette as shown for a game: Snowday swaps in its ice-blue accent."""
+    if game != 'snow_day':
+        return PALETTES[p.name]
+    accent, hover, on = SNOW[p.name]
+    return replace(PALETTES[p.name], accent=accent, accent_hover=hover, on_accent=on)
 
 
 def _channel(value):
@@ -119,12 +134,22 @@ def style_sheet(p: Palette) -> str:
 QMainWindow, QDialog, #Root {{ background: {p.bg}; }}
 QLabel {{ background: transparent; }}
 QLabel[role="secondary"] {{ color: {p.text2}; }}
-QLabel[role="title"] {{ font-size: 20pt; font-weight: 600; }}
+QLabel[role="link"] {{ color: {p.accent}; }}
+QLabel[role="title"] {{ font-size: 18pt; font-weight: 700; }}
+QLabel[role="brand"] {{ font-size: 11pt; font-weight: 700; }}
 QLabel[role="section"] {{ font-size: 10.5pt; font-weight: 600; }}
+QLabel[role="label"] {{ color: {p.text2}; font-size: 9.5pt; font-weight: 600; }}
+QLabel[role="hint"] {{ color: {p.text2}; font-size: 8.5pt; }}
 QLabel[role="value"] {{ color: {p.text}; font-weight: 600; }}
+QLabel[role="stat"] {{ font-size: 14pt; font-weight: 700; }}
+QLabel[role="song"] {{ font-size: 11pt; font-weight: 700; }}
+QLabel[role="note"] {{ color: {p.text2}; background: {p.sunken}; border-radius: 8px; padding: 8px 10px; font-size: 9pt; }}
 #SideScroll, #SideContent {{ background: transparent; }}
-#Card, #SidePanel {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
-#StatusBar {{ background: {p.bg}; border-top: 1px solid {p.border}; }}
+#TopBar {{ background: {p.bg}; }}
+#PlayerBar {{ background: {p.surface}; border-top: 1px solid {p.border}; }}
+#Card {{ background: {p.surface}; border: 1px solid {mix(p.border, p.surface, .35)}; border-radius: 14px; }}
+#Stat {{ background: {p.sunken}; border-radius: 10px; }}
+#Popover {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; }}
 QPushButton {{
     background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
     padding: 7px 16px; min-height: 22px;
@@ -139,6 +164,14 @@ QPushButton[kind="primary"]:hover {{ background: {p.accent_hover}; }}
 QPushButton[kind="primary"]:disabled {{ background: {p.border}; color: {p.text2}; }}
 QPushButton[kind="ghost"] {{ background: transparent; border: none; padding: 6px 10px; }}
 QPushButton[kind="ghost"]:hover {{ background: {hover}; }}
+QPushButton[kind="soft"] {{ background: {mix(p.surface, p.accent, .12)}; color: {p.accent}; border: none; font-weight: 600; padding: 8px 16px; }}
+QPushButton[kind="soft"]:hover {{ background: {mix(p.surface, p.accent, .2)}; }}
+QPushButton[kind="icon"] {{ padding: 7px 9px; }}
+QPushButton#Round {{ background: transparent; border: none; border-radius: 18px; padding: 0; min-height: 0; }}
+QPushButton#Round:hover {{ background: {hover}; }}
+QPushButton#Round[kind="play"] {{ background: {p.accent}; border-radius: 23px; }}
+QPushButton#Round[kind="play"]:hover {{ background: {p.accent_hover}; }}
+QPushButton#Round[kind="play"]:disabled {{ background: {p.border}; }}
 #Segmented {{ background: {p.sunken}; border: 1px solid {p.border}; border-radius: 8px; }}
 #Segmented QPushButton {{
     background: transparent; border: none; border-radius: 6px; padding: 4px 14px; min-height: 18px;
@@ -146,6 +179,8 @@ QPushButton[kind="ghost"]:hover {{ background: {hover}; }}
 }}
 #Segmented QPushButton:hover {{ color: {p.text}; }}
 #Segmented QPushButton:checked {{ background: {p.surface}; color: {p.text}; font-weight: 600; border: 1px solid {p.border}; }}
+#Segmented[accent="true"] QPushButton {{ padding: 6px 12px; }}
+#Segmented[accent="true"] QPushButton:checked {{ background: {p.accent}; color: {p.on_accent}; font-weight: 700; border: none; }}
 QComboBox {{
     background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; padding: 6px 12px; min-height: 22px;
     combobox-popup: 0;
@@ -170,6 +205,8 @@ QDoubleSpinBox {{
     background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; padding: 4px 8px; min-height: 22px;
 }}
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
+QDoubleSpinBox#Value {{ background: transparent; border: 1px solid transparent; font-weight: 600; padding: 2px 6px; }}
+QDoubleSpinBox#Value:hover, QDoubleSpinBox#Value:focus {{ border-color: {p.border}; }}
 QLineEdit {{
     background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px; padding: 6px 10px; min-height: 22px;
     color: {p.text}; selection-background-color: {pressed}; selection-color: {p.text};
@@ -187,6 +224,9 @@ QListWidget {{ padding: 4px; outline: none; }}
 QListWidget::item {{ min-height: 28px; padding: 0 4px; border-radius: 6px; }}
 QListWidget::item:hover {{ background: {hover}; }}
 QListWidget::item:selected {{ background: transparent; color: {p.text}; }}
+QListWidget#TrackList {{ background: transparent; border: none; padding: 0; }}
+QListWidget#TrackList::item {{ background: {p.sunken}; border-radius: 8px; margin-bottom: 4px; padding: 0 8px; min-height: 30px; }}
+QListWidget#TrackList::item:hover {{ background: {hover}; }}
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator, QListWidget::indicator {{
     width: 16px; height: 16px; border: 1.5px solid {p.text2}; border-radius: 4px; background: {p.surface};

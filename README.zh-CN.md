@@ -4,7 +4,7 @@
 
 # Sloppy Player
 
-**Roblox [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) 吉他自动演奏器，支持 MIDI 和 MusicXML 乐谱。**
+**Roblox [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) 和[雪天](https://www.roblox.com/games/117061191865242)吉他自动演奏器，支持 MIDI 和 MusicXML 乐谱。**
 按吉他的六根弦编配，以毫秒级的时间精度演奏。
 
 [![Release](https://img.shields.io/github/v/release/Akureyri-i/sloppy-player?style=flat-square&color=4a4ed3)](https://github.com/Akureyri-i/sloppy-player/releases)
@@ -14,7 +14,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-4a4ed3?style=flat-square)
 ![Vibe coded](https://img.shields.io/badge/vibe-coded-8d91f6?style=flat-square)
 
-[![下载](https://img.shields.io/badge/下载-SloppyPlayer%201.1.0-4a4ed3?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Akureyri-i/sloppy-player/releases/latest)
+[![下载](https://img.shields.io/badge/下载-SloppyPlayer%201.2.0-4a4ed3?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Akureyri-i/sloppy-player/releases/latest)
 [![使用指南](https://img.shields.io/badge/使用指南-阅读-6f73ee?style=for-the-badge)](USER_GUIDE.zh-CN.md)
 [![English](https://img.shields.io/badge/English-read-8d91f6?style=for-the-badge)](README.md)
 
@@ -28,21 +28,30 @@
   <img src="assets/hero-light.zh-CN.png" alt="Sloppy Player 主窗口：编配后的音符视图">
 </picture>
 
-## 为 Desert Bus 而做
+## 为 Desert Bus 和雪天而做
 
-Sloppy Player 是为 Roblox 游戏 [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) 里的吉他做的。键位、余音长度和时序限制都只在这个游戏里设计和实测过。其他 Roblox 吉他游戏的键位可能不同，不在支持和测试范围内。
+Sloppy Player 是为两款 Roblox 游戏里的吉他做的：[Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) 和[雪天](https://www.roblox.com/games/117061191865242)。在窗口最上方切换游戏，两款游戏各有一套界面。键位、余音长度和时序限制都只针对这两款游戏设计和实测过。其他 Roblox 吉他游戏的键位可能不同，不在支持和测试范围内。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/snowday-dark.zh-CN.png">
+  <img src="assets/snowday-light.zh-CN.png" alt="雪天的界面：指法谱、指板和游戏中的歌曲">
+</picture>
 
 ## 技术亮点
 
-**钢琴谱也能弹。** 钢琴曲横跨七个八度，Roblox 的吉他只有三个半。Sloppy Player 不把放不下的音直接扔掉：本地音乐模型（M2BERT）读谱，判断哪些音属于同一个声部；优化器（OR-Tools CP-SAT）再按八度移动音符，让每个声部保持连贯、乐句保持原来的走向。以《枫叶拉格》为例，2,568 个音弹出了 2,567 个，其中 394 个移了八度。在巴赫众赞歌上，声部模型找到同一声部下一个音的准确率是 96.1%。
+**钢琴谱也能弹。** 钢琴曲横跨七个八度，Roblox 的吉他只有三个半。Sloppy Player 不把放不下的音直接扔掉：本地音乐模型（M2BERT）读谱，判断哪些音属于同一个声部；优化器（OR-Tools CP-SAT）再按八度移动音符，让每个声部保持连贯、乐句保持原来的走向。以《枫叶拉格》为例，2,568 个音弹出了 2,567 个，其中 393 个移了八度。在巴赫众赞歌上，声部模型找到同一声部下一个音的准确率是 96.1%。
 
-**想要吉他味就切「吉他化」。** 它留下吉他独奏的骨架：旋律、低音，以及每个和弦的根音与三音。疏密和音区按 403 首真人吉他编配的统计来定；在 96 首带歌词的钢琴谱上，它找出了 96.7% 的演唱音。
+**可以改成吉他独奏的样子。** “吉他化”留下吉他独奏的骨架：旋律、低音，以及每个和弦的根音与三音。疏密和音区按 403 首真人吉他编配的统计来定；在 96 首带歌词的钢琴谱上，它找出了 96.7% 的演唱音。
+
+**照吉他谱弹。** 打开带六线谱的 MusicXML，雪天会用谱上的弦和品演奏，闷音（X）用击弦键弹，琶音从低到高依次弹出。同一把吉他的五线谱和六线谱只读一遍。
+
+**雪天的每首曲子有自己的指法。** 选择“曲谱”演奏方式，播放器会为整首曲子安排指法，编成一首可以导入游戏的歌曲，按键约为通用方式的三分之一。歌曲码里带着整份演奏：朋友粘贴到自己的播放器里就能弹；没有播放器的人，可以照导出的手弹谱自己弹。
 
 **毫秒级的时间精度。** 每个音都在它在曲中的时刻按下。演奏时发键线程用最高优先级和高精度计时器，Python 解释器每 0.5 ms 就切换一次线程。一次游戏内测试录音中，95% 的时刻与计划相差不到 2.6 ms。
 
 **按游戏的实际行为设计。** 每个音都发品位键和弦键；各根弦独立松开，其他弦上的音继续响。游戏里 44 个音高的余音长度都实测过；如果某个音正好落在游戏会“吞掉”重复音的时刻，就把它挪开几毫秒。
 
-**全部在你的电脑上运行。** 模型用 CPU 运行，不需要显卡，不需要账号，没有遥测。一首普通长度的曲子第一次分析约 10–20 秒，之后打开就是现成的。
+**全部在你的电脑上运行。** 模型用 CPU 运行，不需要显卡，不需要账号，没有遥测。模型是设置里的可选下载（244 MB），也是程序唯一会下载的东西，只在你点击时下载。一首普通长度的曲子第一次分析约 10–20 秒，之后打开就是现成的。
 
 <div align="center">
 <picture>
@@ -61,7 +70,7 @@ Sloppy Player 是为 Roblox 游戏 [Desert Bus](https://www.roblox.com/games/146
 <tr>
 <td width="50%" valign="top">
 <img src="assets/keys.zh-CN.png" alt="按键视图">
-<p><b>三种编配方式。</b>「还原」保留整首内容，「吉他化」留下吉他骨架，「原样演奏」什么都不改。「简化」「速度」（0.25–4×）和音轨选择可以调整结果；侧栏会写出哪些音移了八度、哪些没弹以及原因。</p>
+<p><b>三种编配方式。</b>“还原”保留整首内容，“吉他化”留下吉他骨架，“原样演奏”什么都不改。“简化”、“速度”（0.25–4×）和音轨选择可以调整结果。界面会写出弹出多少音、多少音移了八度，以及没弹的原因。</p>
 </td>
 <td width="50%" valign="top">
 <img src="assets/listen.zh-CN.png" alt="试听窗口">
@@ -71,7 +80,7 @@ Sloppy Player 是为 Roblox 游戏 [Desert Bus](https://www.roblox.com/games/146
 <tr>
 <td valign="top">
 <img src="assets/export.zh-CN.png" alt="导出 ml3czus-autoplayer 乐谱">
-<p><b>打开与导出。</b> 支持 MIDI、MusicXML（.musicxml、.mxl，反复与跳转按演奏顺序展开）和 ml3czus-autoplayer 乐谱，乐谱也可以直接粘贴文字。可导出按原谱小节写的 MIDI、带六线谱的 MusicXML，或 ml3czus-autoplayer 乐谱。</p>
+<p><b>打开与导出。</b> 支持 MIDI、MusicXML（.musicxml、.mxl，反复与跳转按演奏顺序展开）和 ml3czus-autoplayer 乐谱，乐谱也可以直接粘贴文字。可导出按原谱小节写的 MIDI、带六线谱的 MusicXML、ml3czus-autoplayer 乐谱，或雪天的歌曲码。</p>
 </td>
 <td valign="top">
 <img src="assets/settings.zh-CN.png" alt="编配设置与分析详情">
@@ -86,15 +95,16 @@ Sloppy Player 是为 Roblox 游戏 [Desert Bus](https://www.roblox.com/games/146
 
 ## 快速上手
 
-1. 在 [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) 下载 `SloppyPlayer-1.1.0-win64.zip`，解压到任意位置。
+1. 在 [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) 下载 `SloppyPlayer-1.2.0-win64.zip`，解压到任意位置。
 2. 运行 `SloppyPlayer.exe`，打开乐谱（或把文件拖进窗口）。
-3. 点「试听」听一遍编配结果。
-4. 按 **F1**，3 秒内切到 Desert Bus 并拿好吉他。**F2** 暂停，**F3** 停止。
+3. 可选：在 **设置 → 编配** 中选择“下载”，安装分析模型（244 MB）。不装也能编配；装了以后声部和旋律跟得更准。
+4. 选择“试听”，听一遍编配结果。
+5. 按 **F1**，3 秒内切到游戏并拿好吉他。**F2** 暂停，**F3** 停止。
 
-各项设置见[使用指南](USER_GUIDE.zh-CN.md)。
+在雪天中演奏时，先在窗口最上方选择“雪天”，再照“游戏中的歌曲”里的步骤，把歌曲导入游戏并选择它。步骤和各项设置见[使用指南](USER_GUIDE.zh-CN.md)。
 
 > [!IMPORTANT]
-> Sloppy Player 会模拟键盘输入。使用前请自行了解 Roblox 及所在游戏的规则，风险自负。本项目与 Roblox 公司及 Desert Bus 的开发者无关。
+> Sloppy Player 会模拟键盘输入。使用前请自行了解 Roblox 及所在游戏的规则，风险自负。本项目与 Roblox 公司及 Desert Bus、雪天的开发者无关。
 
 ## 常见问题
 
@@ -104,35 +114,50 @@ Sloppy Player 是为 Roblox 游戏 [Desert Bus](https://www.roblox.com/games/146
 任何 MIDI 或 MusicXML 文件都能打开和编配，但效果有好有坏。效果最好的是：
 
 - 钢琴独奏谱和钢琴改编谱（流行、动漫、游戏音乐，以及大多数古典钢琴曲）；
-- 用打谱软件（MuseScore 等）写的乐谱，或节奏整齐的 MIDI。
+- 用打谱软件（MuseScore 等）写的乐谱，或节奏整齐的 MIDI；
+- 吉他谱：请用 MusicXML（.mxl）。它记下了弦、品、闷音和琶音，MIDI 没有这些内容。
 
 以下情况效果会差一些：
 
 - **音特别密**：同时按很多音，或多个声部一起快速跑动。游戏只有六根弦，每次按键 Windows 也要花零点几毫秒，大和弦会分几批快速按下，有些音可能弹不出来；
 - **管弦乐或音轨很多的谱子**：全部内容要塞进三个半八度，声部会挤在一起。可以取消勾选不需要的音轨；
 - **现场演奏录下来的 MIDI**：节奏不均、踏板很重，和弦和乐句容易糊在一起；
-- **旋律不在最上面**（在低音或中间声部）：「吉他化」可能跟错旋律。可以在 设置 → 编配 里指定旋律音轨；
+- **旋律不在最上面**（在低音或中间声部）：“吉他化”可能跟错旋律。可以在 设置 → 编配 里指定旋律音轨；
 - **同一个音重复得非常快**：游戏可能吞掉其中一部分。
 
-听起来太挤时，可以试试「简化」、降低「速度」、少选几条音轨，或者换成「吉他化」，再试听一遍。
+听起来太挤时，可以试试“简化”、降低“速度”、少选几条音轨，或者换成“吉他化”，再试听一遍。
+</details>
+
+<details>
+<summary><b>播放器在演奏，游戏却没有反应，F1–F3 在游戏里也不起作用。</b></summary>
+
+Roblox 很可能正以管理员身份运行，Windows 会拦住普通程序发给它的按键。播放器发现这种情况时会停下来说明。可以关闭 Roblox 再用普通方式打开，或者关闭 Sloppy Player，右键选择它的图标，再选择“以管理员身份运行”。
 </details>
 
 <details>
 <summary><b>Windows 提示“Windows 已保护你的电脑”。</b></summary>
 
-程序没有代码签名。点 **更多信息**，再点 **仍要运行**。如果你更放心自己构建，完整源码都在这个仓库里。
+程序没有代码签名。选择 **更多信息**，再选择 **仍要运行**。如果你更放心自己构建，完整源码都在这个仓库里。
+</details>
+
+<details>
+<summary><b>分析模型是什么？一定要装吗？</b></summary>
+
+它是 M2BERT 音乐模型：判断哪些音属于同一个声部、哪条是旋律。有了它，“还原”移八度时声部更连贯，“吉他化”选旋律更可靠。不装也能编配每一首曲子，改用规则判断；多数曲子的结果相同或几乎相同。
+
+在 **设置 → 编配 → 下载** 安装（244 MB）。下载慢或打不开时，可以用浏览器从[模型发布页](https://github.com/Akureyri-i/sloppy-player/releases/tag/model-1)下载 `encoder.onnx`，再选择“从文件安装…”。文件在使用前会核对大小和 SHA-256。它保存在 `%LOCALAPPDATA%\SloppyPlayer\models`，以后换新版本程序不用重新下载。
 </details>
 
 <details>
 <summary><b>第一次分析为什么要等一会儿？</b></summary>
 
-超出吉他音域的曲子，第一次打开时要用模型和优化器分析：一般 10–20 秒，长而密的曲子要几分钟。结果会缓存，之后调速度或按键时序只需重新排键。
+超出吉他音域的曲子，第一次打开时要用模型（已安装时）和优化器分析：一般 10–20 秒，长而密的曲子要几分钟。结果会缓存，之后调速度或按键时序只需重新排键。
 </details>
 
 <details>
 <summary><b>设置保存在哪里？</b></summary>
 
-设置在 `%APPDATA%\SloppyPlayer`，分析缓存在 `%LOCALAPPDATA%\SloppyPlayer`。删掉程序文件夹和这两个文件夹，就全部清除了。
+设置在 `%APPDATA%\SloppyPlayer`，分析缓存和分析模型在 `%LOCALAPPDATA%\SloppyPlayer`。删掉程序文件夹和这两个文件夹，就全部清除了。
 </details>
 
 <details>
@@ -177,7 +202,7 @@ Sloppy Player 建立在以下工作之上。详情与许可见 [THIRD_PARTY.md](
 - **ModernBERT**（Warner et al., 2024）：M2BERT 所基于的编码器配置。
 - **POP909**（Wang et al., ISMIR 2020）：声部角色模型的训练数据。
 - **music21** 收录的巴赫众赞歌（Cuthbert & Ariza, ISMIR 2010）：音线连接模型的训练数据。
-- **AnimeTAB**（Zhou, Ju & Xie, 2022）：「吉他化」所用的吉他织体统计。
+- **AnimeTAB**（Zhou, Ju & Xie, 2022）：“吉他化”所用的吉他织体统计。
 - **PDMX**（Long et al., 2024）、**MERT**（Li et al., ICLR 2024）和 **FluidR3_GM** 音色库：开发中用于评估和调整编配。截图里的《枫叶拉格》是 PDMX 中的公有领域乐谱。
 
 **方法**

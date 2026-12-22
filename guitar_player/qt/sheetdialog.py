@@ -3,11 +3,10 @@ arrangement out as one (the sheet box of that player takes it as it is)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from ..i18n import tr
-from .common import IconButton, label
+from .common import IconButton, copy_text, label
 from .widgets import app_icon
 from .winstyle import tint_title_bar
 
@@ -66,7 +65,7 @@ class SheetDialog(QDialog):
             button.set_palette(palette)
 
     def copy(self):
-        QGuiApplication.clipboard().setText(self.text.toPlainText())
+        copy_text(self.text.toPlainText())
         self.copy_button.setText(' '+tr('sheet.copied'))
 
     def _open(self):

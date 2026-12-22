@@ -11,8 +11,8 @@
    With 简化 above 0, a dense melody is thinned to melody_cap notes per beat (thin_melody);
    a thinned note's onset goes with it, except the bass.
 5. Per onset group, every subset a real guitar could hold (one note per string,
-   frets within SPAN, at most K notes, always the melody note); CP-SAT picks one
-   per group, maximising value with a soft limit on notes per beat.
+   frets within SPAN, at most K notes, always the melody note); one is picked per
+   group, for the most value with a soft limit on notes per beat (exact, _fill_beat).
 
 Targets come from real guitar arrangements: statistics of the 403 songs of AnimeTAB
 (CC BY-NC data; credited in THIRD_PARTY.md).
@@ -40,7 +40,7 @@ SPAN = 3                    # frets between notes held together (measured p90 2;
 MAX_NOTES = 4
 LEAP = .9                   # melody line: cost per octave of leap
 MOVE = math.log(.8/.1)/4    # moving a note by an octave (not-changed 0.8 : octave 0.1, Nakamura & Sagayama)
-WINDOW = 16.                # beats per optimisation window
+WINDOW = 16.                # beats counted from one onset
 CROWD = .4                  # value lost for each note added to a group beside the melody (guitar texture is mostly single notes)
 OVER = 2.                   # value lost per note above the per-beat budget
 # CROWD, OVER, BASS_VALUE: a grid search; the best MERT audio similarity to the original among
@@ -298,8 +298,7 @@ def texture_limits(config):
 
 
 def choose(notes, groups, melody, roles, values, pitch_options, config):
-    """Pick one playable subset per onset group (CP-SAT, per window of WINDOW beats)."""
-    from ortools.sat.python import cp_model
+    """Pick one playable subset per onset group, the beats counted from every WINDOW beats."""
     k_max, per_beat = texture_limits(config)
     tuning = config.tuning
     options = []         # per group: [(value, {id: pitch})]
@@ -318,7 +317,7 @@ def choose(notes, groups, melody, roles, values, pitch_options, config):
                 chosen = must+list(extra)
                 for pitches in _pitch_choices(chosen, pitch_options):
                     ps = list(pitches.values())
-                    if len(set(ps)) < len(ps) or not placements(ps, tuning):
+                    if len(set(ps)) < len(ps) or not placements(ps, tuning, frets=config.game_profile.frets):
                         continue
                     value = sum(values[n.id]-CROWD for n in extra)-sum(c for n in chosen for q, c in pitch_options[n.id]
                                                                   if q == pitches[n.id])
@@ -340,33 +339,32 @@ def choose(notes, groups, melody, roles, values, pitch_options, config):
         end = start
         while end < len(groups) and beats[end] < beats[start]+WINDOW:
             end += 1
-        model = cp_model.CpModel()
-        pick = [[model.NewBoolVar('') for _ in options[g]] for g in range(start, end)]
-        for row in pick:
-            model.AddExactlyOne(row)
-        terms = []
-        per_window = defaultdict(list)
-        for row, g in zip(pick, range(start, end)):
-            for var, (value, pitches) in zip(row, options[g]):
-                terms.append(int(round(value*100))*var)
-                per_window[int(beats[g]-beats[start])].append(len(pitches)*var)
-        for counts in per_window.values():
-            excess = model.NewIntVar(0, 50, '')
-            model.Add(sum(counts) <= int(math.ceil(per_beat))+excess)
-            terms.append(-int(OVER*100)*excess)
-        model.Maximize(sum(terms))
-        solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = .5
-        solver.parameters.num_workers = 4
-        status = solver.Solve(model)
-        for row, g in zip(pick, range(start, end)):
-            if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-                choice = next(k for k, var in enumerate(row) if solver.Value(var))
-            else:
-                choice = max(range(len(options[g])), key=lambda k: options[g][k][0])
-            kept.update(options[g][choice][1])
+        # Notes per beat are counted beat by beat, so each beat is a choice of its own.
+        by_beat = defaultdict(list)
+        for g in range(start, end):
+            by_beat[int(beats[g]-beats[start])].append(g)
+        for members in by_beat.values():
+            for g, choice in zip(members, _fill_beat([options[g] for g in members], int(math.ceil(per_beat)))):
+                kept.update(options[g][choice][1])
         start = end
     return kept, dropped
+
+
+def _fill_beat(options, budget):
+    """The best option of each group (their indices) for one beat: the most value, each note
+    over the budget costing OVER. Exact: the best choice for every number of notes, group
+    by group."""
+    best = {0: (0, ())}                 # notes so far: (value, options chosen)
+    for group in options:
+        found = {}
+        for count, (value, picked) in best.items():
+            for k, (gain, pitches) in enumerate(group):
+                key, total = count+len(pitches), value+int(round(gain*100))
+                if key not in found or total > found[key][0]:
+                    found[key] = (total, picked+(k,))
+        best = found
+    count = max(sorted(best), key=lambda n: best[n][0]-int(OVER*100)*max(0, n-budget))
+    return best[count][1]
 
 
 def _pitch_choices(chosen, pitch_options):

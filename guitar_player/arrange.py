@@ -246,13 +246,23 @@ def assign_strings(voices, max_voices=6, previous=None, occupied=None, at=0., tu
 
 
 def arrange(song: Song, config: Config = Config()) -> Arrangement:
-    from .engine import arrange_once, recommend, recommend_guitar
+    from .engine import arrange_once, play_x_notes, recommend, recommend_guitar, tab_fingering
+    tab = None
     if config.mode == 'auto':
-        return recommend(song, config)
-    if config.mode == 'guitar':
-        return recommend_guitar(song, config)
-    # 原样演奏 keeps the strings and frets a sheet chose; 还原 may arrange it anew.
-    return arrange_once(song, config, fingering=song.fingering if config.mode == 'raw' else None)
+        result = recommend(song, config)
+    elif config.mode == 'guitar':
+        result = recommend_guitar(song, config)
+    else:
+        # 原样演奏 keeps the strings and frets a sheet or a guitar tab chose; 还原 may arrange it anew.
+        if config.mode == 'raw':
+            tab = (song.tab, None) if song.game_song and config.game == 'snow_day' else tab_fingering(song, config)
+        fingering = (tab[0] if tab else song.fingering) if config.mode == 'raw' else None
+        result = arrange_once(song, config, fingering=fingering)
+        result.stats['tab_fingering'] = bool(tab) and song.game_song is None
+    if config.snow_song and config.game == 'snow_day':
+        from .snowsong import song_arrangement
+        result = song_arrangement(result, *(tab or ()), given=song.game_song if config.mode == 'raw' else None)
+    return play_x_notes(result)
 
 
 def recommend(song, config):

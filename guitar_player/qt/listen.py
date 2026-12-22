@@ -13,6 +13,7 @@ from ..sample_preview import CUSTOM, DEFAULT as DEFAULT_TIMBRE
 from .common import ElidedLabel, IconButton, label, tabular_font
 from .panel import ARRANGED, KEYBOARD, ORIGINAL, ScorePanel
 from .scoreview import KEYS, NOTES, clock
+from .snowview import BOARD, TAB
 from .widgets import Segmented, app_icon
 from .winstyle import tint_title_bar
 
@@ -82,6 +83,10 @@ class ListenWindow(QWidget):
         tint_title_bar(self, self.p)
 
     # -- content --------------------------------------------------------
+    def set_game(self, game, view=None):
+        self.panel.set_game(game, view)
+        self._sync_views()
+
     def set_arrangement(self, arrangement, original, arranged, marks, title, position=0.):
         self.stop()
         self.arrangement = arrangement
@@ -174,13 +179,16 @@ class ListenWindow(QWidget):
         self.play_button.set_icon('pause' if playing else 'play')
         self.play_button.set_palette(self.p)
 
-    def _source_changed(self, source):
+    def _sync_views(self):
         # The original score has no string/key data; keep its views to notes.
-        original = source == ORIGINAL
-        for view in (KEYS, KEYBOARD):
+        original = self.panel.source() == ORIGINAL
+        for view in (KEYS, KEYBOARD, BOARD, TAB):
             self.panel.view_switch.buttons[view].setEnabled(not original)
         if original and self.panel.view() != NOTES:
             self.panel.set_view(NOTES)
+
+    def _source_changed(self, source):
+        self._sync_views()
         if self.playing:
             self.stop()
             self.play()

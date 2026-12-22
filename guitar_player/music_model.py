@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import pickle
 import threading
+import urllib.request
 from zipfile import BadZipFile
 
 import numpy as np
@@ -26,6 +27,12 @@ from .jobs import checkpoint
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_DIR = ROOT / 'models' / 'm2bert'
 CACHE_DIR = CACHE_ROOT / 'music_features'
+# The encoder is not in the program download: the user installs it (settings) into a folder
+# of their own, kept across program versions. Not a cache.
+USER_MODEL_DIR = CACHE_ROOT / 'models'
+ENCODER_URL = 'https://github.com/Akureyri-i/sloppy-player/releases/download/model-1/encoder.onnx'
+ENCODER_SHA256 = 'f1fb3e54bbca9e168d683bca66b9380d326fa3ba066f75322af77e30cd961d6e'
+ENCODER_BYTES = 244402832
 CHECKPOINT_SHA256 = 'cf15015f8ed1bdf94983812ffb3229e51548b676dc5ceda76b91a09056b40f63'
 # encoder.safetensors: the checkpoint's state_dict alone (tools/export_encoder_weights.py), same features.
 WEIGHTS_SHA256 = '63b563f8f3eafed8c9819eb2a93b3753da092275d33f0125a715a0a9c20127ca'
@@ -147,13 +154,13 @@ def build_network(config, vocab):
 class M2BertFeatures:
     def __init__(self,directory=MODEL_DIR,device=None):
         checkpoint(tr('progress.model'))
-        import torch
-        from transformers import ModernBertConfig
         directory=Path(directory)
         # The released weights-only file, else the official checkpoint (a source checkout).
         weights_path,expected=directory/'encoder.safetensors',WEIGHTS_SHA256
         if not weights_path.is_file():weights_path,expected=directory/'model_best.ckpt',CHECKPOINT_SHA256
         if not weights_path.is_file():raise ModelUnavailable(tr('error.model.weights'))
+        import torch
+        from transformers import ModernBertConfig
         with weights_path.open('rb') as stream:
             digest=hashlib.file_digest(stream,'sha256').hexdigest()
         if digest!=expected:raise ModelUnavailable(tr('error.model.checksum'))
@@ -189,15 +196,15 @@ class M2BertFeatures:
 
 class OnnxFeatures:
     """The encoder exported to ONNX (tools/export_onnx.py), run by ONNX Runtime on the CPU.
-    What the player ships; PyTorch is then only needed to export and to train."""
+    What the player runs; PyTorch is then only needed to export and to train."""
     device='cpu'
 
-    def __init__(self,directory=MODEL_DIR):
+    def __init__(self,path=None):
         checkpoint(tr('progress.model'))
-        directory=Path(directory)
-        if not (directory/'encoder.onnx').is_file():raise ModelUnavailable(tr('error.model.weights'))
-        self.vocab=vocabulary(directory)
-        self.session=onnx_session(directory/'encoder.onnx')
+        path=path or encoder_file()
+        if path is None:raise ModelUnavailable(tr('error.model.weights'))
+        self.vocab=vocabulary()
+        self.session=onnx_session(path)
 
     def run(self,ids):
         return self.session.run(None,{'ids':ids.astype(np.int64)})[0][0]
@@ -255,9 +262,63 @@ def _model():
         return _backend
 
 
+def encoder_file():
+    """The encoder ONNX Runtime runs: the program's own (a source checkout after
+    tools/setup_model.py --install), else the one the user installed; None without either."""
+    for path in (MODEL_DIR/'encoder.onnx',USER_MODEL_DIR/'encoder.onnx'):
+        if path.is_file():return path
+    return None
+
+
 def onnx_encoder():
-    """The release runs the exported encoder; a source checkout without it uses PyTorch."""
-    return (MODEL_DIR/'encoder.onnx').is_file()
+    """With an exported encoder the player uses ONNX Runtime; a source checkout without one uses PyTorch."""
+    return encoder_file() is not None
+
+
+def model_source():
+    """'program': the encoder is in the program folder (a source checkout); 'user': the user
+    installed it; None: not installed (arranging then uses the rules)."""
+    if any((MODEL_DIR/name).is_file() for name in ('encoder.onnx','encoder.safetensors','model_best.ckpt')):return 'program'
+    return 'user' if (USER_MODEL_DIR/'encoder.onnx').is_file() else None
+
+
+class InstallCancelled(Exception):
+    pass
+
+
+def install_encoder(source,progress,cancelled):
+    """Copy the published encoder from `source` (ENCODER_URL or a downloaded file) into the
+    user model folder, checking its size and SHA-256 as it streams; an installed encoder is
+    replaced only by a complete, matching copy. progress(bytes done, bytes in all) after each
+    chunk; cancelled() -> True stops with InstallCancelled. A different file raises ValueError,
+    a failed download or copy OSError."""
+    USER_MODEL_DIR.mkdir(parents=True,exist_ok=True)
+    target=USER_MODEL_DIR/'encoder.onnx';partial=USER_MODEL_DIR/'encoder.onnx.part'
+    digest=hashlib.sha256();done=0
+    stream=urllib.request.urlopen(source,timeout=60) if '://' in str(source) else open(source,'rb')
+    try:
+        with stream,partial.open('wb') as out:
+            while chunk:=stream.read(1<<20):
+                if cancelled():raise InstallCancelled()
+                out.write(chunk);digest.update(chunk);done+=len(chunk)
+                if done>ENCODER_BYTES:raise ValueError(tr('error.model.wrong_file'))
+                progress(done,ENCODER_BYTES)
+        if done!=ENCODER_BYTES or digest.hexdigest()!=ENCODER_SHA256:raise ValueError(tr('error.model.wrong_file'))
+        forget()
+        os.replace(partial,target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def remove_encoder():
+    forget()
+    (USER_MODEL_DIR/'encoder.onnx').unlink(missing_ok=True)
+
+
+def forget():
+    """Drop the loaded encoder: the next analysis loads whichever is installed now."""
+    global _backend
+    with _load_lock:_backend=None
 
 
 def get_features(song,notes,use_cache=True):

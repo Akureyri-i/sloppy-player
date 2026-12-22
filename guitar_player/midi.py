@@ -8,7 +8,7 @@ from pathlib import Path
 import mido
 
 from .i18n import tr
-from .model import Note, Song, Source
+from .model import TUNING, Note, Song, Source
 from .jobs import checkpoint
 
 
@@ -63,9 +63,24 @@ class MeterMap:
         return .4
 
 
+GUITARS = range(24, 32)          # General MIDI programs
+
+
+def x_notes(notes, guitar, ticks_per_beat):
+    """The X's (muted strings) of a guitar tab saved as MIDI: MuseScore writes one as two or
+    more open strings struck together for a twelfth of a beat. guitar: ids of the notes a
+    guitar program plays."""
+    moments = defaultdict(list)
+    for n in notes:
+        if n.id in guitar and n.pitch in TUNING and n.end_tick-n.tick <= ticks_per_beat/10:
+            moments[(n.source, n.tick)].append(n)
+    return [n for group in moments.values() if len(group) > 1 for n in group]
+
+
 def read_midi(path, midi=None) -> Song:
     """midi: an already built mido.MidiFile for path (an imported MusicXML score)."""
     checkpoint(tr('progress.read'))
+    from_file = midi is None
     midi = midi or mido.MidiFile(path)
     checkpoint()
     if midi.type == 2:
@@ -92,6 +107,7 @@ def read_midi(path, midi=None) -> Song:
     sustained = defaultdict(list)
     pedal = defaultdict(bool)
     finished = []
+    programs, guitar = {}, set()
     warnings = []
     serial = 0
     missing = 0
@@ -108,6 +124,8 @@ def read_midi(path, midi=None) -> Song:
         if msg.type == 'note_on' and msg.velocity:
             active[(ti, msg.channel, msg.note)].append(
                 (serial, tick, ti, msg.channel, msg.note, msg.velocity))
+            if programs.get(msg.channel) in GUITARS:
+                guitar.add(serial)
             serial += 1
         elif msg.type == 'note_off' or (msg.type == 'note_on' and msg.velocity == 0):
             key = (ti, msg.channel, msg.note)
@@ -117,6 +135,8 @@ def read_midi(path, midi=None) -> Song:
                     sustained[msg.channel].append(item)
                 else:
                     finish(item, tick)
+        elif msg.type == 'program_change':
+            programs[msg.channel] = msg.program
         elif msg.type == 'control_change':
             if msg.control == 121:
                 pedal[msg.channel] = False
@@ -150,6 +170,10 @@ def read_midi(path, midi=None) -> Song:
     if missing:
         warnings.append(tr('warning.note_off', count=missing))
     finished.sort(key=lambda n: (n.start, n.id))
+    muted = x_notes(finished, guitar, midi.ticks_per_beat) if from_file else []
+    if muted:
+        ids = {n.id for n in muted}
+        finished = [n for n in finished if n.id not in ids]
     by_source = defaultdict(list)
     for note in finished:
         by_source[note.source].append(note)
@@ -163,19 +187,25 @@ def read_midi(path, midi=None) -> Song:
                 max(duration, max((n.end for n in finished), default=0)),
                 midi.ticks_per_beat, warnings,
                 tuple((t, *v) for t, v in zip(meters.ticks, meters.values)),
-                tuple(zip(tempos.ticks, tempos.tempos)))
+                tuple(zip(tempos.ticks, tempos.tempos)), x_notes=muted)
 
 
 SCORE_SUFFIXES = ('.mid', '.midi', '.musicxml', '.mxl', '.xml', '.txt')
 
 
 def read_song(path) -> Song:
-    """Any score the player opens: MIDI, MusicXML, or an ml3czus-autoplayer sheet (.txt)."""
+    """Any score the player opens: MIDI, MusicXML, or text (.txt, read_text)."""
     suffix = Path(path).suffix.lower()
     if suffix in ('.musicxml', '.mxl', '.xml'):
         from .musicxml import read_musicxml
         return read_musicxml(path)
     if suffix == '.txt':
-        from .ahk_sheet import read_sheet
-        return read_sheet(Path(path).read_text(encoding='utf-8-sig', errors='replace'), path)
+        return read_text(Path(path).read_text(encoding='utf-8-sig', errors='replace'), path)
     return read_midi(path)
+
+
+def read_text(text, path) -> Song:
+    """A Snow Day song code with a performance (songcode), or an ml3czus-autoplayer sheet."""
+    from .ahk_sheet import read_sheet
+    from .songcode import read
+    return read(text) or read_sheet(text, path)

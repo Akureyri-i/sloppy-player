@@ -98,7 +98,7 @@ class SoundFontTests(unittest.TestCase):
         self.assertTrue(is_soundfont(self.path) and is_soundfont('X.SF3') and not is_soundfont('a.sfz'))
 
         class Arrangement:
-            duration = 1.
+            duration, slaps = 1., ()
         events = [on(.2, 69), off(.8, 69)]
         with patch.object(sample_preview, 'reference_events', lambda a, original=False: events):
             preview = SamplePreview(self.path, output=FakeOutput)

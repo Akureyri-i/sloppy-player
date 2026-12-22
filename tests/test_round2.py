@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 from guitar_player.arrange import arrange
 from guitar_player.engine import continuity_lines, structural_stats
 from guitar_player.export import reference_events
-from guitar_player.model import Config, Fingering, Strike, VoiceNote
+from guitar_player.model import TUNING, Config, Fingering, Strike, VoiceNote
 from guitar_player.playback import KeyboardDriver, Player
 from guitar_player.timing import PlaybackTimer
 from tests.test_core import FakeKeyboard, note, song, validate
@@ -83,12 +83,14 @@ class PhysicalTests(unittest.TestCase):
     def test_calibration_matches_all_recorded_reference_pitches(self):
         path=Path(__file__).resolve().parent/'fixtures/guitar_calibration.json'
         observed=json.loads(path.read_text(encoding='utf-8'))['baseline']
-        self.assertTrue(all(round(n['observed_midi'])==n['script_pitch']+Config().tuning_offset for n in observed))
+        # The recordings' script pitches are standard tuning; Desert Bus sounds a semitone higher.
+        self.assertEqual(Config().tuning[0]-TUNING[0],1)
+        self.assertTrue(all(round(n['observed_midi'])==n['script_pitch']+1 for n in observed))
         cfg=Config(mode='raw')
         a=arrange(song([note(i,p,i*.2) for i,p in enumerate(cfg.tuning)]),cfg)
         self.assertEqual([(outputs(a)[i][2],outputs(a)[i][3]) for i in range(6)],[(i,0) for i in range(6)])
         self.assertEqual(cfg.bounds,(41,84))
-        legacy=arrange(song([note(0,40)]),replace(cfg,tuning_offset=0))
+        legacy=arrange(song([note(0,40)]),replace(cfg,tuning_offset=-1))
         self.assertEqual(outputs(legacy)[0][2:],(0,0))
 
     def test_more_than_six_notes_are_scheduled_without_voice_cap(self):

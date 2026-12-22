@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QGridLayout, QHB
 
 from ..i18n import tr
 from ..model import ARRANGERS
+from ..music_model import ENCODER_BYTES
 from ..sample_preview import CUSTOM, DEFAULT as DEFAULT_TIMBRE, VOLUME_RANGE
 from .common import ComboBox, ElidedLabel, IconButton, label
 from .scoreview import font
@@ -80,7 +81,7 @@ class SettingsWindow(QDialog):
         self.setWindowTitle(tr('settings.title'))
         self.setWindowIcon(app_icon())
         self.setModal(False)
-        self.resize(640, 520)
+        self.resize(640, 600)
         self.p = palette
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
@@ -168,6 +169,25 @@ class SettingsWindow(QDialog):
         form.addRow(tr('settings.melody'), self.melody)
         form.addRow('', self.drums)
         layout.addLayout(form)
+        layout.addSpacing(4)
+        row = QHBoxLayout()
+        row.addWidget(label(tr('settings.model'), 'section'))
+        self.model_status = label('', 'secondary')
+        row.addWidget(self.model_status, 1)
+        layout.addLayout(row)
+        tip = label(tr('settings.model_tip'), 'secondary')
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
+        row = QHBoxLayout()
+        self.model_download = IconButton(tr('settings.model_download', size=f'{ENCODER_BYTES/1e6:.0f}'), icon='download')
+        self.model_file = IconButton(tr('settings.model_file'), icon='open')
+        self.model_cancel = IconButton(tr('settings.model_cancel'))
+        self.model_remove = IconButton(tr('settings.model_remove'), icon='delete')
+        for button in (self.model_download, self.model_file, self.model_cancel, self.model_remove):
+            row.addWidget(button)
+        row.addStretch(1)
+        layout.addLayout(row)
+        layout.addSpacing(4)
         row = QHBoxLayout()
         row.addWidget(label(tr('settings.details'), 'section'))
         row.addStretch(1)
@@ -179,6 +199,25 @@ class SettingsWindow(QDialog):
         layout.addWidget(self.details, 1)
         self.combos = (self.engine, self.octave, self.voices, self.melody)
         return page
+
+    def show_model(self, source, progress=None):
+        """source: music_model.model_source(); progress: (bytes done, bytes in all) while installing."""
+        installing = progress is not None
+        if installing:
+            done, total = progress
+            text = tr('settings.model_installing', percent=f'{100*done/total:.0f}',
+                      done=f'{done/1e6:.0f}', total=f'{total/1e6:.0f}')
+        else:
+            text = tr('settings.model_' + (source or 'missing'))
+        self.model_status.setText(text)
+        self.model_download.setVisible(not installing and source is None)
+        self.model_file.setVisible(not installing and source is None)
+        self.model_cancel.setVisible(installing)
+        self.model_remove.setVisible(not installing and source == 'user')
+
+    def show_page(self, page):
+        self.tabs.set_value(page)
+        self.pages.setCurrentIndex(PAGES.index(page))
 
     def _spin(self, low, high, suffix=''):
         box = QSpinBox()
@@ -320,7 +359,8 @@ class SettingsWindow(QDialog):
         self.p = p
         for combo in (*self.combos, self.instrument, self.language):
             combo.set_palette(p)
-        for widget in (self.report_button, self.calibrate_button, self.pack_button, self.restart_button):
+        for widget in (self.report_button, self.calibrate_button, self.pack_button, self.restart_button,
+                       self.model_download, self.model_file, self.model_remove):
             widget.set_palette(p)
         for name, swatch in self.swatches.items():
             swatch.setChecked(name == p.name)

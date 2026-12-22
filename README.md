@@ -4,7 +4,7 @@
 
 # Sloppy Player
 
-**A MIDI and MusicXML guitar player for [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) on Roblox.**
+**A MIDI and MusicXML guitar player for [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) and [Snowday](https://www.roblox.com/games/117061191865242) on Roblox.**
 Arranged for the guitar's six strings, played with millisecond timing.
 
 [![Release](https://img.shields.io/github/v/release/Akureyri-i/sloppy-player?style=flat-square&color=4a4ed3)](https://github.com/Akureyri-i/sloppy-player/releases)
@@ -14,7 +14,7 @@ Arranged for the guitar's six strings, played with millisecond timing.
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-4a4ed3?style=flat-square)
 ![Vibe coded](https://img.shields.io/badge/vibe-coded-8d91f6?style=flat-square)
 
-[![Download](https://img.shields.io/badge/Download-SloppyPlayer%201.1.0-4a4ed3?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Akureyri-i/sloppy-player/releases/latest)
+[![Download](https://img.shields.io/badge/Download-SloppyPlayer%201.2.0-4a4ed3?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Akureyri-i/sloppy-player/releases/latest)
 [![User guide](https://img.shields.io/badge/User%20guide-read-6f73ee?style=for-the-badge)](USER_GUIDE.md)
 [![简体中文](https://img.shields.io/badge/简体中文-阅读-8d91f6?style=for-the-badge)](README.zh-CN.md)
 
@@ -28,21 +28,30 @@ Arranged for the guitar's six strings, played with millisecond timing.
   <img src="assets/hero-light.png" alt="Sloppy Player main window: notes view with the arranged score">
 </picture>
 
-## Made for Desert Bus
+## Made for Desert Bus and Snowday
 
-Sloppy Player is built for the guitar in [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus), a Roblox experience. Its key layout, note lengths and timing limits were designed and measured in that game only. Other Roblox guitar games may use a different layout and are not supported or tested.
+Sloppy Player is built for the guitars in two Roblox experiences: [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) and [Snowday](https://www.roblox.com/games/117061191865242) (雪天). Switch games at the top of the window; each game has an interface of its own. Key layouts, note lengths and timing limits were designed and measured for these two games only. Other Roblox guitar games may use a different layout and are not supported or tested.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/snowday-dark.png">
+  <img src="assets/snowday-light.png" alt="The Snowday interface: the steps of the song, the fretboard and the song in the game">
+</picture>
 
 ## Highlights
 
-**Piano scores become playable.** A piano piece spans seven octaves; the guitar in Roblox has three and a half. Sloppy Player does not throw away what does not fit. A local music model (M2BERT) reads the score and scores which notes belong to the same voice, and an optimiser (OR-Tools CP-SAT) moves notes by octaves so that every voice stays connected and phrases keep their shape. In *Maple Leaf Rag*, 2,567 of its 2,568 notes are played, 394 of them moved by an octave. On Bach chorales the voice model finds the next note of a voice 96.1% of the time.
+**Piano scores become playable.** A piano piece spans seven octaves; the guitar in Roblox has three and a half. Sloppy Player does not throw away what does not fit. A local music model (M2BERT) reads the score and scores which notes belong to the same voice, and an optimiser (OR-Tools CP-SAT) moves notes by octaves so that every voice stays connected and phrases keep their shape. In *Maple Leaf Rag*, 2,567 of its 2,568 notes are played, 393 of them moved by an octave. On Bach chorales the voice model finds the next note of a voice 96.1% of the time.
 
 **A guitar arrangement when you want one.** *Guitar style* keeps a solo-guitar skeleton: the melody, the bass, the root and third of each chord. Its density and register follow statistics from 403 human guitar arrangements; its melody line found 96.7% of the sung notes in 96 piano scores with lyrics.
+
+**Guitar tabs as they are written.** Open a MusicXML file with a tab: in Snowday the player uses its strings and frets, plays muted strums (X) on the slap key and rolls the chords marked as arpeggios. A guitar written as both notation and tab is read once.
+
+**A fingering for every piece in Snowday.** In the *Song* play style the player works out the fingering of the whole piece and turns it into a song you import into the game, with about a third of the key presses. The song code carries the whole performance: a friend pastes it into their player and it plays; someone without the player can follow the exported hand sheet.
 
 **Millisecond timing.** Every note is pressed at its own time in the score. During playback the key thread runs at the highest priority with high-resolution timers, and the interpreter switches threads every 0.5 ms. In an in-game test recording, 95% of the moments started within 2.6 ms of schedule.
 
 **Built around how the game behaves.** Every note sends its fret key and its string key. Strings are released independently, so other notes keep ringing. The length of each of the game's 44 pitches was measured, and notes that would land where the game swallows a repeated pitch are moved by a few milliseconds.
 
-**Everything runs on your computer.** The model runs on the CPU; no GPU, no account, no telemetry. A typical piece is analysed in 10 to 20 seconds the first time and instantly after that.
+**Everything runs on your computer.** The model runs on the CPU; no GPU, no account, no telemetry. It is an optional 244 MB download in Settings, the only thing the program ever downloads, and only when you click. A typical piece is analysed in 10 to 20 seconds the first time and instantly after that.
 
 <div align="center">
 <picture>
@@ -61,7 +70,7 @@ Sloppy Player is built for the guitar in [Desert Bus](https://www.roblox.com/gam
 <tr>
 <td width="50%" valign="top">
 <img src="assets/keys.png" alt="Keys view">
-<p><b>Three arrangements.</b> <i>Faithful</i> keeps the whole score, <i>Guitar style</i> a guitar skeleton, <i>As written</i> changes nothing. <b>Simplify</b>, <b>Speed</b> (0.25–4×) and the track list adjust the result; the side panel says what was moved or left out and why.</p>
+<p><b>Three arrangements.</b> <i>Faithful</i> keeps the whole score, <i>Guitar style</i> a guitar skeleton, <i>As written</i> changes nothing. <b>Simplify</b>, <b>Speed</b> (0.25–4×) and the track list adjust the result; the panel says how many notes are played, how many moved by an octave, and why any are left out.</p>
 </td>
 <td width="50%" valign="top">
 <img src="assets/listen.png" alt="Listening window">
@@ -71,7 +80,7 @@ Sloppy Player is built for the guitar in [Desert Bus](https://www.roblox.com/gam
 <tr>
 <td valign="top">
 <img src="assets/export.png" alt="ml3czus-autoplayer sheet export">
-<p><b>Open and export.</b> MIDI, MusicXML (.musicxml, .mxl, repeats and jumps unfolded) and ml3czus-autoplayer sheets, which can also be pasted in as text. Export to MIDI on the score's bars, MusicXML with notation and tab, or an ml3czus-autoplayer sheet.</p>
+<p><b>Open and export.</b> MIDI, MusicXML (.musicxml, .mxl, repeats and jumps unfolded) and ml3czus-autoplayer sheets, which can also be pasted in as text. Export to MIDI on the score's bars, MusicXML with notation and tab, an ml3czus-autoplayer sheet, or a Snowday song code.</p>
 </td>
 <td valign="top">
 <img src="assets/settings.png" alt="Arrangement settings with analysis details">
@@ -86,15 +95,16 @@ Five colour schemes (Frost, Rice paper, Night, Amber, Neon) and seven languages:
 
 ## Quick start
 
-1. Download `SloppyPlayer-1.1.0-win64.zip` from [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) and unzip it anywhere.
+1. Download `SloppyPlayer-1.2.0-win64.zip` from [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) and unzip it anywhere.
 2. Run `SloppyPlayer.exe` and open a score (or drag it onto the window).
-3. Click **Listen** to hear the arrangement.
-4. Press **F1**, switch to Desert Bus within 3 seconds and hold the guitar. **F2** pauses, **F3** stops.
+3. Optional: in **Settings → Arrangement**, click **Download** to install the analysis model (244 MB). Arranging works without it; with it, voices and melodies are followed more closely.
+4. Click **Listen** to hear the arrangement.
+5. Press **F1**, switch to the game within 3 seconds and hold the guitar. **F2** pauses, **F3** stops.
 
-The [user guide](USER_GUIDE.md) explains every setting.
+For Snowday, choose it at the top of the window, then follow the steps under *Song in the game* to import the song and select it. The [user guide](USER_GUIDE.md) has the steps and explains every setting.
 
 > [!IMPORTANT]
-> Sloppy Player simulates keyboard input. Check the rules of Roblox and of the experience you play in before using it; you use it at your own risk. This project is not affiliated with Roblox Corporation or the developers of Desert Bus.
+> Sloppy Player simulates keyboard input. Check the rules of Roblox and of the experience you play in before using it; you use it at your own risk. This project is not affiliated with Roblox Corporation or the developers of Desert Bus or Snowday.
 
 ## FAQ
 
@@ -124,15 +134,23 @@ The program is not code-signed. Click **More info**, then **Run anyway**. The fu
 </details>
 
 <details>
+<summary><b>What is the analysis model, and do I need it?</b></summary>
+
+It is the M2BERT music model: it follows which notes belong to the same voice and finds the melody, so *Faithful* keeps voices connected when it moves notes by octaves and *Guitar style* picks the melody more reliably. Without it every piece is still arranged, with rules instead; most pieces come out the same or nearly the same.
+
+Install it in **Settings → Arrangement → Download** (244 MB). If the download is slow or blocked, download `encoder.onnx` from [the model release](https://github.com/Akureyri-i/sloppy-player/releases/tag/model-1) in your browser and choose **Install from file…**. The file is checked (size and SHA-256) before it is used. It is kept in `%LOCALAPPDATA%\SloppyPlayer\models`, so a new version of the program does not need it again.
+</details>
+
+<details>
 <summary><b>Why does the first analysis take a while?</b></summary>
 
-A piece that does not fit the guitar's range is analysed with the model and the optimiser the first time it is opened: usually 10 to 20 seconds, a few minutes for long, dense pieces. The result is cached; changing speed or key timing afterwards only reschedules the keys.
+A piece that does not fit the guitar's range is analysed with the model (if installed) and the optimiser the first time it is opened: usually 10 to 20 seconds, a few minutes for long, dense pieces. The result is cached; changing speed or key timing afterwards only reschedules the keys.
 </details>
 
 <details>
 <summary><b>Where are my settings?</b></summary>
 
-Settings are in `%APPDATA%\SloppyPlayer`, the analysis cache in `%LOCALAPPDATA%\SloppyPlayer`. Deleting the program folder and these two folders removes everything.
+Settings are in `%APPDATA%\SloppyPlayer`, the analysis cache and the analysis model in `%LOCALAPPDATA%\SloppyPlayer`. Deleting the program folder and these two folders removes everything.
 </details>
 
 <details>

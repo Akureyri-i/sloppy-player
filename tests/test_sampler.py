@@ -181,7 +181,7 @@ class PreviewTests(PackFixture):
         path = self.make_pack('<control> default_path=samples/\n<region> sample=a.wav key=60 loop_mode=one_shot', seconds=1.)
 
         class Arrangement:
-            duration = 2.
+            duration, slaps = 2., ()
         events = [on(1., 60)]
         with patch.object(sample_preview, 'reference_events', lambda a, original=False: events):
             preview = SamplePreview(path, output=FakeOutput)

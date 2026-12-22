@@ -53,8 +53,20 @@ def note_name(pitch):
     return ('C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B')[pitch % 12]+str(pitch//12-1)
 
 
+def draw_cross(painter, x, y, r, colour, played=True):
+    """An X of the tab: solid where the game plays it, faint where it does not."""
+    ink = QColor(colour)
+    ink.setAlphaF(1. if played else .4)
+    pen = QPen(ink, 2.)
+    pen.setCapStyle(Qt.RoundCap)
+    painter.setPen(pen)
+    painter.drawLine(QPointF(x-r, y-r), QPointF(x+r, y+r))
+    painter.drawLine(QPointF(x-r, y+r), QPointF(x+r, y-r))
+
+
 class Minimap(QWidget):
-    """Whole piece at a glance; click or drag to move the playhead.
+    """Whole piece at a glance; click or drag to move the playhead. What is already
+    played keeps its colours, the rest is grey.
     Ctrl+wheel or dragging the window box's edges changes the detail range."""
     seek = Signal(float)
     zoom = Signal(float)          # factor: >1 shows less time
@@ -67,7 +79,7 @@ class Minimap(QWidget):
         self.score = VisualScore()
         self.position = 0.
         self.window = (0., 0.)
-        self._cache = None
+        self._cache = self._grey = None
         self._cache_key = None
         self._render_timer = QTimer(self, singleShot=True, interval=120, timeout=self._render)
         self.setMinimumHeight(44)
@@ -100,28 +112,32 @@ class Minimap(QWidget):
     def _render(self):
         if self.width() < 2 or self.height() < 2:
             return
+        self._cache = self._draw_notes([QColor(c) for c in self.p.notes], .85)
+        self._grey = self._draw_notes([QColor(mix(self.p.text2, self.p.sunken, .35))], .55)
+        self._cache_key = self._key()
+        self.update()
+
+    def _draw_notes(self, colours, alpha):
         ratio = self.devicePixelRatioF()
         pixmap = QPixmap(int(self.width()*ratio), int(self.height()*ratio))
         pixmap.setDevicePixelRatio(ratio)
         pixmap.fill(Qt.transparent)
-        score, p = self.score, self.p
+        score = self.score
         if score.notes and score.duration > 0:
             painter = QPainter(pixmap)
             low, high = score.low-1, score.high+1
-            w, h = self.width(), self.height()-6
+            w, h = self.width(), self.height()-8
             row = h/(high-low+1)
-            colours = [QColor(c) for c in p.notes]
             for c in colours:
-                c.setAlphaF(.8)
+                c.setAlphaF(alpha)
             painter.setPen(Qt.NoPen)
             scale = w/score.duration
             for n in score.notes:
                 painter.setBrush(colours[n.lane % len(colours)])
                 x = n.start*scale
-                painter.drawRect(QRectF(x, 3+(high-n.pitch)*row, max(1., (n.end-n.start)*scale), max(1., row)))
+                painter.drawRect(QRectF(x, 4+(high-n.pitch)*row, max(1., (n.end-n.start)*scale), max(1., row)))
             painter.end()
-        self._cache, self._cache_key = pixmap, self._key()
-        self.update()
+        return pixmap
 
     def resizeEvent(self, event):
         self._render_timer.start()
@@ -131,15 +147,24 @@ class Minimap(QWidget):
         p = self.p
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        frame = QRectF(.5, .5, self.width()-1, self.height()-1)
-        painter.setPen(QPen(QColor(p.border), 1))
+        frame = QRectF(0, 0, self.width(), self.height())
+        painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(p.sunken))
-        painter.drawRoundedRect(frame, 6, 6)
-        if self._cache is not None:
-            painter.drawPixmap(self.rect(), self._cache)
+        painter.drawRoundedRect(frame, 8, 8)
         if not self.score.notes or self.score.duration <= 0:
             return
         scale = self.width()/self.score.duration
+        played = self.position*scale
+        if self._cache is not None:
+            painter.drawPixmap(self.rect(), self._grey)
+            painter.save()
+            painter.setClipRect(QRectF(0, 0, played, self.height()))
+            painter.drawPixmap(self.rect(), self._cache)
+            tint = QColor(p.accent)
+            tint.setAlphaF(.07)
+            painter.setBrush(tint)
+            painter.drawRoundedRect(frame, 8, 8)
+            painter.restore()
         left, right = self.window
         if right > left:
             view = QRectF(left*scale, 1, max(6., (right-left)*scale), self.height()-2)
@@ -364,6 +389,8 @@ class DetailView(QWidget):
         low, high = score.low-2, score.high+2
         if self.marks.notes:
             low, high = min(low, self.marks.low-2), max(high, self.marks.high+2)
+        for c in score.crosses:
+            low, high = min(low, c.pitch-2), max(high, c.pitch+2)
         if self.show_range:
             low, high = min(low, self.bounds[0]-2), max(high, self.bounds[1]+2)
         if high-low < 24:
@@ -402,6 +429,11 @@ class DetailView(QWidget):
             painter.setBrush((past if done else colours)[n.lane % len(colours)])
             y = y_of(n.pitch)+(row-height)/2
             painter.drawRoundedRect(QRectF(x0, y, max(2., x1-x0-1), height), radius, radius)
+        size = min(5., max(3., row*.45))
+        for c in self.notes_score.crosses:
+            if left <= c.start < left+span:
+                draw_cross(painter, self._x(c.start, left, span, plot)+size, y_of(c.pitch)+row/2, size,
+                           mix(p.text, p.sunken, .55) if c.start < self.position else p.text, c.played)
 
     def _draw_marks(self, painter, plot, left, span, y_of, row, height, radius):
         """Hollow outlines behind the notes: solid = original pitch of a moved

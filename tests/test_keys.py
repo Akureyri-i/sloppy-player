@@ -3,13 +3,15 @@ import sys
 import unittest
 from unittest.mock import MagicMock
 
-from guitar_player.model import FRET_KEYS, STRING_KEYS
+from guitar_player.model import GAMES
 from guitar_player.playback import SCAN_CODES, KeyboardDriver, ScanCodeKeys
 
 
 class KeyMappingTests(unittest.TestCase):
     def test_every_game_key_has_a_scan_code(self):
-        self.assertEqual(set(SCAN_CODES), set(FRET_KEYS) | set(STRING_KEYS))
+        keys = {key for game in GAMES.values() for key in (*game.string_keys, *game.fret_keys,
+                                                            game.next_key, game.previous_key, game.mute_key) if key}
+        self.assertEqual(set(SCAN_CODES), keys)
         self.assertEqual(len(set(SCAN_CODES.values())), len(SCAN_CODES))
 
     def test_minus_is_the_main_keyboard_key_not_the_numpad(self):

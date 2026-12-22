@@ -1,9 +1,12 @@
 """Small widget helpers shared by the main, listening and settings windows."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QComboBox, QLabel, QListView, QPushButton, QSizePolicy
+import time
+
+from PySide6.QtCore import QCoreApplication, QEventLoop, QRect, QSize, Qt, Signal
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath, QPen,
+                           QPixmap)
+from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLabel, QListView, QPushButton, QSizePolicy, QSlider
 
 from .theme import font_families
 from .winstyle import round_corners
@@ -11,7 +14,9 @@ from .winstyle import round_corners
 ICON_FONTS = ('Segoe Fluent Icons', 'Segoe MDL2 Assets')
 GLYPHS = {'play': '', 'pause': '', 'stop': '', 'listen': '',
           'open': '', 'settings': '', 'export': '', 'restart': '',
-          'copy': '', 'paste': ''}
+          'copy': '', 'paste': '',
+          'download': '\ue896', 'delete': '\ue74d',
+          'play_solid': '\uf5b0', 'pause_solid': '\uf8ae', 'stop_solid': '\ue73b'}
 
 
 def glyph_icon(name, colour, size=16):
@@ -45,6 +50,21 @@ def tabular_font(size=10):
     f.setPointSizeF(size)
     f.setFeature(QFont.Tag('tnum'), 1)
     return f
+
+
+class LinkLabel(QLabel):
+    """Text in the accent colour that acts as a link; wraps, unlike a button."""
+    clicked = Signal()
+
+    def __init__(self, text=''):
+        super().__init__(text)
+        self.setProperty('role', 'link')
+        self.setWordWrap(True)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
 
 
 class IconButton(QPushButton):
@@ -99,6 +119,37 @@ class ComboBox(QComboBox):
         path.lineTo(x, y+2.5)
         path.lineTo(x+4.5, y-2)
         painter.drawPath(path)
+
+
+def copy_text(text):
+    """Put text on the clipboard. Right after a copy another program (Windows clipboard
+    history) opens the clipboard to fetch it, and a copy made then is lost without an
+    error from Qt: read it back and copy again."""
+    clipboard = QGuiApplication.clipboard()
+    for _ in range(40):
+        clipboard.setText(text)
+        QCoreApplication.processEvents(QEventLoop.ExcludeUserInputEvents)      # lets the other one fetch
+        if clipboard.text() == text:
+            return
+        time.sleep(.025)
+
+
+class Slider(QSlider):
+    """Horizontal slider that leaves the wheel to the panel it scrolls with: scrolling past
+    it must not change the setting."""
+
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class ValueBox(QDoubleSpinBox):
+    """Number box that leaves the wheel to the panel around it, like Slider."""
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 class ElidedLabel(QLabel):

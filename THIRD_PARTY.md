@@ -2,9 +2,9 @@
 
 Sloppy Player's own code is licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)). This file lists the work it uses, under the terms of each. It does not grant any rights beyond theirs.
 
-## Model files shipped with the program
+## Model files distributed with the program
 
-**M2BERT encoder** (`models/m2bert/encoder.onnx` in the release, `CP.pkl`)
+**M2BERT encoder** (`encoder.onnx`, a separate download from the `model-1` release that the program installs on request; `CP.pkl` in the program)
 Jun-You Wang, Li Su. *Improving BERT for symbolic music understanding using token denoising and pianoroll prediction.* ISMIR 2025.
 Code: <https://github.com/york135/M2BERT> · Weights: <https://github.com/york135/M2BERT_files>
 The official repositories carry no license file. The author, Jun-You Wang, confirmed in writing that the model and code may be used and redistributed without license restrictions, asking only that the paper be cited and the work credited. This permission is not an open-source license and does not extend to anything else listed here. `encoder.onnx` is the network of the official `model_best.ckpt` (SHA-256 `cf15015f…40f63`) exported to ONNX by `tools/export_onnx.py`; the optimizer state is left out.

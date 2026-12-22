@@ -2,9 +2,12 @@
 
 Reading: the notes in playing order (repeats, endings, D.S. / D.C., To Coda and Fine,
 marks taken from the first part), sounding pitch (transposing instruments), ties
-merged, grace and cue notes left out. A tab staff is skipped when its part also has
-a standard staff (the same notes twice). Each part and staff becomes a track, as in
-MuseScore's own MIDI export. Notes also carry whether they are sung (lyrics, melismas).
+merged, grace and cue notes left out. A tab staff that repeats a standard one (in its own
+part, or in a part of its own) is not played twice: the standard staff gives the notes and
+their lengths, the tab their strings and frets. Each part and staff becomes a track, as in
+MuseScore's own MIDI export. Notes also carry whether they are sung (lyrics, melismas),
+their string and fret, whether they are X's (muted strings, Song.x_notes) and whether
+their chord is rolled.
 
 Writing (write_musicxml): one guitar part, standard notation (treble clef an octave
 down) over a tab staff tuned to the game's strings, the melody (or the top note of each
@@ -13,7 +16,7 @@ the key timing; the tempo is the score's times the playing speed.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -24,7 +27,8 @@ import mido
 
 from . import __version__
 from .i18n import tr
-from .midi import read_midi
+from .midi import TempoMap, read_midi
+from .model import SNOW_DAY, TUNING, Note
 
 STEPS = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 JUMPS = ('segno', 'dalsegno', 'dacapo', 'tocoda', 'coda', 'fine')
@@ -89,6 +93,10 @@ class ScoreNote:
     staff: int
     voice: str
     lyric: bool
+    string: int | None = None       # written in a tab: 0 the low E
+    fret: int | None = None
+    dead: bool = False              # an X: a muted string
+    roll: int = 0                   # in a rolled chord: 1 from the lowest note, -1 from the highest
 
 
 @dataclass
@@ -119,9 +127,11 @@ def root_of(path):
 
 
 def part_bars(part):
-    """Per measure: notes [start, beats, pitch, staff, voice, lyric kind, ties], length, marks, tempo / meter
-    events; and the part's tab staves."""
-    bars, divisions, transpose, tabs, staves = [], 1., 0, set(), {1}
+    """Per measure: notes [start, beats, pitch, staff, voice, lyric kind, ties, tab marks], length, marks,
+    tempo / meter events; and the part's tab staves (a TAB clef, or tuned strings under another clef).
+    A tab note sounds its string's tuning plus the capo and the fret: Guitar Pro writes the
+    pitches of the tab staff itself an octave low."""
+    bars, divisions, transpose, tabs, tuned = [], 1., 0, set(), {}
     for measure in part.iter('measure'):
         cursor, last_start, length, notes, events = 0., 0., 0., [], []
         marks = dict(forward=False, backward=0, ending=(), ending_stop=False, **{k: False for k in JUMPS})
@@ -137,9 +147,10 @@ def part_bars(part):
                 if time is not None and time.findtext('beats') and time.findtext('beats').isdigit():
                     events.append(('meter', cursor, (int(time.findtext('beats')), int(time.findtext('beat-type')))))
                 for clef in item.findall('clef'):
-                    staff = int(clef.get('number') or 1)
-                    staves.add(staff)
-                    (tabs.add if clef.findtext('sign') == 'TAB' else tabs.discard)(staff)
+                    (tabs.add if clef.findtext('sign') == 'TAB' else tabs.discard)(int(clef.get('number') or 1))
+                for details in item.findall('staff-details'):
+                    if details.find('staff-tuning') is not None:
+                        tuned[int(details.get('number') or 1)] = open_strings(details)
             elif tag == 'backup':
                 cursor -= float(item.findtext('duration'))/divisions
             elif tag == 'forward':
@@ -184,8 +195,10 @@ def part_bars(part):
                     elif extend is not None:
                         kind = 'stop' if extend.get('type') == 'stop' else 'extend'
                 ties = {t.get('type') for t in item.findall('tie')}
-                notes.append([start, duration, pitch, int(item.findtext('staff') or 1), item.findtext('voice') or '1',
-                              kind, ties])
+                staff, tab = int(item.findtext('staff') or 1), tab_marks(item)
+                if 'fret' in tab and tab['string'] < len(tuned.get(staff, ())):
+                    pitch = tuned[staff][tab['string']]+tab['fret']
+                notes.append([start, duration, pitch, staff, item.findtext('voice') or '1', kind, ties, tab])
             length = max(length, cursor)
         # A syllable belongs to the whole chord it stands under (exporters put it on any one note).
         chord = {}
@@ -195,8 +208,53 @@ def part_bars(part):
         for n in notes:
             n[5] = n[5] or chord.get((n[0], n[3], n[4]))
         bars.append(dict(notes=notes, length=length, events=events, **marks))
-    # A tab staff beside a standard one repeats its notes.
-    return bars, (tabs if staves-tabs else set())
+    return bars, tabs | set(tuned)
+
+
+def open_strings(details):
+    """The pitches of a six-string tab staff's open strings, low E first, capo included."""
+    capo = int(details.findtext('capo') or 0)
+    lines = sorted(details.findall('staff-tuning'), key=lambda t: int(t.get('line')))
+    if len(lines) != 6:
+        return ()
+    return tuple((int(t.findtext('tuning-octave'))+1)*12+STEPS[t.findtext('tuning-step')]
+                 + round(float(t.findtext('tuning-alter') or 0))+capo for t in lines)
+
+
+def tab_marks(note):
+    """The string, fret, X notehead and roll of a <note>, as ScoreNote fields."""
+    marks = dict(dead=note.findtext('notehead') == 'x')
+    string, fret = note.findtext('notations/technical/string'), note.findtext('notations/technical/fret')
+    if string and fret:
+        marks.update(string=6-int(string), fret=int(fret))
+    roll = note.find('notations/arpeggiate')
+    if roll is not None:
+        marks['roll'] = -1 if roll.get('direction') == 'down' else 1
+    return marks
+
+
+def merge_tabs(notes, tabs):
+    """One guitar's notes once: the (part, staff) lines in tabs that repeat the standard
+    staves of their part, or nearly all of another part's, give those their strings, frets,
+    X's and rolls and are left out."""
+    at = lambda n: (round(n.beat*TICKS), n.pitch)
+    parts = defaultdict(lambda: defaultdict(list))        # part -> (time, pitch) -> its standard staves' notes
+    for n in notes:
+        if (n.part, n.staff) not in tabs:
+            parts[n.part][at(n)].append(n)
+    for part, staff in sorted(tabs):
+        line = [n for n in notes if (n.part, n.staff) == (part, staff)]
+        if part in parts:
+            same = parts[part]
+        else:
+            same = next((p for p in parts.values() if sum(at(n) in p for n in line) >= .95*len(line)), None)
+        if same is None:
+            continue
+        for n in line:
+            for m in same.get(at(n), ()):
+                m.string, m.fret, m.dead, m.roll = n.string, n.fret, m.dead or n.dead, m.roll or n.roll
+        notes = [n for n in notes if (n.part, n.staff) != (part, staff)]
+    return notes
 
 
 def read_score(path):
@@ -213,7 +271,7 @@ def read_score(path):
     lengths = [max(b[k]['length'] for b in bars) for k in range(count)]
     order = playback([dict(bars[0][k], length=lengths[k]) for k in range(count)]) if count else []
     notes, tempos, meters = [], [], []
-    for pi, (part_bars_, skipped) in enumerate(read):
+    for pi, (part_bars_, _) in enumerate(read):
         open_ties, melisma, offset = {}, set(), 0.
         for k in order:
             bar = part_bars_[k]
@@ -223,9 +281,7 @@ def read_score(path):
                         tempos.append((offset+at, value))
                     else:
                         meters.append((offset+at, *value))
-            for start, beats, pitch, staff, voice, kind, ties in bar['notes']:
-                if staff in skipped:
-                    continue
+            for start, beats, pitch, staff, voice, kind, ties, marks in bar['notes']:
                 key = (staff, voice, pitch)
                 if 'stop' in ties and key in open_ties:
                     notes[open_ties[key]].beats += beats
@@ -237,33 +293,40 @@ def read_score(path):
                     melisma.add((staff, voice))
                 elif kind in ('text', 'stop'):
                     melisma.discard((staff, voice))
-                notes.append(ScoreNote(offset+start, beats, pitch, pi, staff, voice, lyric))
+                notes.append(ScoreNote(offset+start, beats, pitch, pi, staff, voice, lyric, **marks))
                 if 'start' in ties:
                     open_ties[key] = len(notes)-1
             offset += lengths[k]
+    notes = merge_tabs(notes, {(pi, staff) for pi, (_, tabs) in enumerate(read) for staff in tabs})
     notes.sort(key=lambda n: (n.beat, -n.pitch))
     return Score(str(path), [names.get(p.get('id'), dict(name='', program=None)) for p in parts], notes,
                  tempos or [(0., 120.)], meters)
 
 
+def score_tracks(score):
+    """[(part, staff, channel)], one per track of score_midi."""
+    lines = sorted({(n.part, n.staff) for n in score.notes}) or [(0, 1)]
+    return [(part, staff, ti % 16 if ti % 16 != 9 else 15) for ti, (part, staff) in enumerate(lines)]
+
+
 def score_midi(score):
-    """The score as a MIDI file: one track per part and staff, like MuseScore's own export."""
+    """The score as a MIDI file, without its X's: one track per part and staff, like
+    MuseScore's own export."""
     midi = mido.MidiFile(ticks_per_beat=TICKS, charset='utf-8')
     conductor = [(round(b*TICKS), mido.MetaMessage('set_tempo', tempo=mido.bpm2tempo(bpm))) for b, bpm in score.tempos]
     conductor += [(round(b*TICKS), mido.MetaMessage('time_signature', numerator=n, denominator=d))
                   for b, n, d in score.meters]
-    tracks = sorted({(n.part, n.staff) for n in score.notes})
+    tracks = score_tracks(score)
     staves = defaultdict(set)
-    for part, staff in tracks:
+    for part, staff, _ in tracks:
         staves[part].add(staff)
-    for ti, (part, staff) in enumerate(tracks or [(0, 1)]):
-        channel = ti % 16 if ti % 16 != 9 else 15
+    for ti, (part, staff, channel) in enumerate(tracks):
         events = list(conductor) if ti == 0 else []
         program = score.parts[part]['program'] if score.parts else None
         if program is not None:
             events.append((0, mido.Message('program_change', channel=channel, program=program)))
         for n in score.notes:
-            if (n.part, n.staff) == (part, staff):
+            if (n.part, n.staff) == (part, staff) and not n.dead:
                 a, b = round(n.beat*TICKS), round((n.beat+n.beats)*TICKS)
                 events.append((a, mido.Message('note_on', channel=channel, note=n.pitch, velocity=80)))
                 events.append((max(a+1, b), mido.Message('note_off', channel=channel, note=n.pitch, velocity=0)))
@@ -281,7 +344,40 @@ def score_midi(score):
 
 
 def read_musicxml(path):
-    return read_midi(path, score_midi(read_score(path)))
+    score = read_score(path)
+    song = read_midi(path, score_midi(score))
+    # What MIDI has no room for: X's, rolled chords, and the strings and frets of a tab.
+    lines = {(part, staff): (ti, channel) for ti, (part, staff, channel) in enumerate(score_tracks(score))}
+    pool = defaultdict(deque)
+    for n in song.notes:
+        pool[(n.source, n.tick, n.pitch)].append(n.id)
+    clock = TempoMap(song.tempos, TICKS)
+    number = max((n.id for n in song.notes), default=-1)+1
+    tabs = defaultdict(dict)
+    for n in score.notes:
+        track, channel = lines[(n.part, n.staff)]
+        source, start, end = f'{track}:{channel}', round(n.beat*TICKS), round((n.beat+n.beats)*TICKS)
+        if n.dead:
+            ident = number+len(song.x_notes)
+            song.x_notes.append(Note(ident, n.pitch, 80, clock.seconds_at(start), clock.seconds_at(end), start, end,
+                                     start/TICKS, 0., source, channel))
+        else:
+            ident = pool[(source, start, n.pitch)].popleft()
+            if n.roll:
+                song.rolled[ident] = n.roll
+        if n.fret is not None and 0 <= n.string < 6:
+            tabs[source][ident] = (n.string, n.fret, n.pitch-TUNING[n.string])
+    for source, marks in tabs.items():
+        # Each note's fret on the game's guitar: the tab's plus its capo and tuning, which
+        # are the same all along a string (what is not, a harmonic, gets no string).
+        opens = [Counter(real-f for s, f, real in marks.values() if s == string) for string in range(6)]
+        usual = sum(opens, Counter()).most_common(1)[0][0]
+        opens = tuple(c.most_common(1)[0][0] if c else usual for c in opens)
+        song.tab_open[source] = opens
+        song.tab.update((ident, (s, real)) for ident, (s, f, real) in marks.items()
+                        if real-f == opens[s] and 0 <= real < SNOW_DAY.frets)
+    song.duration = max(song.duration, max((n.end for n in song.x_notes), default=0.))
+    return song
 
 
 # -- writing ----------------------------------------------------------------

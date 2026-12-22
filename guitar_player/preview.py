@@ -6,7 +6,7 @@ import os
 import threading
 import time
 
-from .export import reference_events
+from .export import reference_events, slap_events
 from .i18n import tr
 
 
@@ -67,7 +67,7 @@ class MidiPreview:
             for channel in range(16):
                 if channel != 9:
                     midi.midiOutShortMsg(handle, (0xC0 | channel) | ((0 if original else 24) << 8))
-            events=reference_events(arrangement,original)
+            events=sorted(reference_events(arrangement,original)+slap_events(arrangement,original),key=lambda e:(e[0],e[1]))
             if self.cancel.is_set():return
             # Restore sustained notes when seeking into a phrase.
             sustained,remaining=events_from_position(events,start)

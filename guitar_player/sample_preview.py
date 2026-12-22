@@ -8,6 +8,7 @@ device reports exactly how many samples it has played.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import ctypes
 from ctypes import wintypes
 import os
@@ -17,7 +18,7 @@ import threading
 import mido
 import numpy as np
 
-from .export import reference_events
+from .export import reference_events, slap_events
 from .i18n import tr
 from .preview import MidiPreview
 from .sampler import RATE, Pack, PackError, Renderer, plan
@@ -168,6 +169,33 @@ def auto_gain_db(pack):
     return float(np.clip(20*np.log10(GAME_LOUDNESS/level), *AUTO_RANGE))
 
 
+def knock(rate=RATE):
+    """A muted strum, unit RMS over its first 60 ms: filtered noise that dies away fast.
+    Packs hold plucked notes only."""
+    t = np.arange(int(.12*rate))/rate
+    noise = np.random.default_rng(1).standard_normal(len(t))
+    spectrum, freqs = np.fft.rfft(noise), np.fft.rfftfreq(len(t), 1/rate)
+    spectrum *= np.exp(-.5*(np.log2(np.maximum(freqs, 1)/900)/1.2)**2)       # around 900 Hz, 1.2 octaves
+    sound = np.fft.irfft(spectrum, len(t))*np.exp(-t/.022)*np.minimum(1, t/.001)
+    sound /= np.sqrt(np.mean(sound[:int(.06*rate)]**2))
+    return np.repeat(sound[:, None], 2, 1).astype(np.float32)
+
+
+class Knocks:
+    """A renderer with knocks (slap_events) added, as loud as the pack's notes."""
+
+    def __init__(self, inner, times, level):
+        self.inner, self.sound = inner, knock()*level
+        self.starts = [int(round(t*RATE)) for t in times]
+
+    def block(self, begin, frames):
+        out = self.inner.block(begin, frames)
+        for at in self.starts[bisect_right(self.starts, begin-len(self.sound)):bisect_left(self.starts, begin+frames)]:
+            a, b = max(begin, at), min(begin+frames, at+len(self.sound))
+            out[a-begin:b-begin] += self.sound[a-at:b-at]
+        return out
+
+
 def limit(frames):
     """Soft limiter: samples under KNEE pass unchanged, louder ones bend towards 1."""
     over = np.abs(frames) > KNEE
@@ -218,9 +246,11 @@ class SamplePreview:
         if key not in self._plans:
             events, length = reference_events(arrangement, original), int((arrangement.duration+TAIL)*RATE)
             if isinstance(self.pack, SoundFont):
-                self._plans = {key: self.pack.renderer(events, length)}
+                renderer = self.pack.renderer(events, length)
             else:
-                self._plans = {key: Renderer(plan(events, self.pack), length)}
+                renderer = Renderer(plan(events, self.pack), length)
+            slaps = [t for t, _, msg in slap_events(arrangement, original) if msg.type == 'note_on']
+            self._plans = {key: Knocks(renderer, slaps, loudness(self.pack)) if slaps else renderer}
         return self._plans[key]
 
     def set_preset(self, preset):

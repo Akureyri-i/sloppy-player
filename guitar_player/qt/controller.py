@@ -23,26 +23,28 @@ from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QListWidgetItem, QMessageBox
 
-from .. import i18n, music_model
+from .. import handsheet, i18n, music_model, snowsong
 from ..arrange import arrange
-from ..engine import prepare, selected_notes
-from ..ahk_sheet import read_sheet, write_sheet
-from ..export import FORMATS, export, write_report
+from ..engine import forget_analysis, prepare, selected_notes
+from ..ahk_sheet import write_sheet
+from ..export import FORMATS, export, snow_day_import_code, write_report
 from ..jobs import LatestWorker, checkpoint
-from ..midi import read_song
+from ..midi import SCORE_SUFFIXES, read_song, read_text
 from ..i18n import tr
-from ..model import MENU_MODES, Config, Note, Song, Source
-from ..visual import VisualScore
+from ..model import GAMES, Config, Note, Song, Source
+from ..visual import VisualScore, fret_positions
 from ..playback import EdgeHotkeys, Player, roblox_focused
 from ..prefs import Preferences, file_hash
 from ..sample_preview import CUSTOM, DEFAULT as DEFAULT_TIMBRE, GAME_PACK, PackError, TimbrePreview
+from .common import copy_text
 from .listen import ListenWindow
-from .panel import VIEWS
+from .modelinstall import Installer
 from .scoreview import change_marks, clock
 from .settings import SettingsWindow
 from .sheetdialog import SheetDialog
-from .theme import DEFAULT, palette as find_palette, style_sheet
-from .window import MainWindow
+from .snowsetup import SnowSetupDialog
+from .theme import DEFAULT, game_palette, palette as find_palette, style_sheet
+from .window import GENERAL, SONG, MainWindow
 
 COUNTDOWN = 3.
 REBUILD_DELAY = 300   # ms; sliders and spin boxes settle before re-arranging
@@ -79,7 +81,14 @@ def parse_preset(text):
 
 
 def song_title(path):
-    return Path(path).stem.replace('_', ' ').strip()
+    """A score's file name, or the name a song code gives."""
+    name = Path(path).stem if Path(path).suffix.lower() in SCORE_SUFFIXES else str(path)
+    return name.replace('_', ' ').strip()
+
+
+def default_config(song):
+    """A song code is played as it was made; other scores start with 还原."""
+    return Config(mode='raw') if song.game_song else Config()
 
 
 class Controller(QObject):
@@ -94,7 +103,16 @@ class Controller(QObject):
         self.arrange_fn = arrange_fn
         self.analyze_fn = analyze_fn
         ui = self.preferences.get_ui()
-        self.p = find_palette(ui.get('theme', DEFAULT))
+        # The game is one choice for every song; each game keeps its own last view.
+        self.game = ui.get('game') if ui.get('game') in GAMES else 'desert_bus'
+        self.views = {'desert_bus': ui.get('view'), 'snow_day': ui.get('snow_view')}
+        self.snow_setup_shown = ui.get('snow_setup') == 'shown'
+        # Snowday: 通用 (the shared fret song) or 曲谱 (each piece its own song, snowsong).
+        self.snow_style = ui.get('snow_style') if ui.get('snow_style') in (GENERAL, SONG) else GENERAL
+        self.song_setup_shown = ui.get('song_setup') == 'shown'
+        self.song_codes = self.preferences.get_song_codes()
+        self.song_code = None            # (code, name) of the shown arrangement's game song
+        self.p = game_palette(find_palette(ui.get('theme', DEFAULT)), self.game)
         self.guard = ui.get('guard', 'on') != 'off'
         # Custom timbre: the chosen pack, else a locally recorded game pack if there is one.
         saved_pack = ui.get('timbre_path')
@@ -107,14 +125,14 @@ class Controller(QObject):
         self.global_hotkeys = ui.get('hotkeys', 'on') != 'off' if global_hotkeys is None else global_hotkeys
         self.language = ui.get('language', '')   # '' until chosen: the system's language
         self.restart_requested = False
-        self.config = Config()
+        self.config = Config(game=self.game, snow_song=self.snow_style == SONG)
         self.song = self.arrangement = self.digest = None
         self.original = self.arranged = self.marks = None
         self.generation = 0
         self.busy = False
         self.start = 0.                 # the game start point, in arranged seconds
         self.listen_positions = {}      # digest -> listening position
-        self.listen = self.settings = self.sheet_dialog = None
+        self.listen = self.settings = self.sheet_dialog = self.snow_dialog = None
         self._last_dir = ''
         self._last_status = 'stopped'
         self._countdown_from = None
@@ -129,14 +147,23 @@ class Controller(QObject):
 
         self.messages = queue.Queue()
         self.worker = LatestWorker(self.messages)
+        self.installer = Installer()
+        self._model_progress = None     # (bytes done, bytes in all) while installing the model
+        self.installer.progress.connect(lambda done, total: self._show_model((done, total)))
+        self.installer.installed.connect(self._model_installed)
+        self.installer.cancelled.connect(self._show_model)
+        self.installer.failed.connect(self._model_failed)
         self.hotkeys = EdgeHotkeys()
         QApplication.instance().setStyleSheet(style_sheet(self.p))
-        self.window = w = MainWindow(self.p.name)
-        w.panel.set_view(ui.get('view') if ui.get('view') in VIEWS else VIEWS[0])
+        self.window = w = MainWindow(self.p)
+        w.set_game(self.game)
+        w.panel.set_game(self.game, self.views[self.game])
+        w.style_switch.set_value(self.snow_style)
         self._connect()
         self._apply_config_to_ui()
         self._set_status('')
         self._update_controls()
+        self._show_song_card()
         self.rebuild_timer = QTimer(self, singleShot=True, interval=REBUILD_DELAY, timeout=self.rebuild)
         self.timer = QTimer(self, interval=25, timeout=self._tick)
         self.timer.start()
@@ -150,6 +177,14 @@ class Controller(QObject):
         w.open_button.clicked.connect(lambda: self.load_file())
         w.paste_button.clicked.connect(self.paste_sheet)
         w.settings_button.clicked.connect(self.open_settings)
+        w.game_switch.changed.connect(self.set_game)
+        w.snow_setup.clicked.connect(self.open_snow_setup)
+        w.style_switch.changed.connect(self.set_snow_style)
+        w.copy_button.clicked.connect(self.copy_song)
+        w.adjust_link.clicked.connect(w.show_adjust)
+        w.export_song.triggered.connect(self.export_song)
+        w.strip.seek.connect(self._seek)
+        w.model_hint.clicked.connect(self.open_model_settings)
         w.play_button.clicked.connect(self.play)
         w.pause_button.clicked.connect(self.pause_resume)
         w.stop_button.clicked.connect(lambda: self.stop(cancel_analysis=True))
@@ -161,10 +196,10 @@ class Controller(QObject):
         w.file_dropped.connect(self.load_file)
         w.closing.connect(self.close)
         w.panel.seek.connect(self._seek)
-        w.panel.view_changed.connect(lambda _: self._save_ui())
-        for i, key in enumerate(MENU_MODES):
-            w.mode_combo.setItemData(i, tr('mode_tip.'+key), Qt.ToolTipRole)
-        w.mode_combo.activated.connect(lambda _: self._edit(mode=w.mode_combo.currentData()))
+        w.panel.view_changed.connect(self._view_changed)
+        for key, button in w.mode_switch.buttons.items():
+            button.setToolTip(tr('mode_tip.'+key))
+        w.mode_switch.changed.connect(lambda mode: self._edit(mode=mode))
         w.simplify_slider.valueChanged.connect(self._simplify_moved)
         w.speed_slider.valueChanged.connect(lambda v: self._speed_set(v/100))
         w.speed_box.valueChanged.connect(self._speed_set)
@@ -184,7 +219,7 @@ class Controller(QObject):
 
     # -- appearance -------------------------------------------------------
     def set_theme(self, name):
-        self.p = find_palette(name)
+        self.p = game_palette(find_palette(name), self.game)
         QApplication.instance().setStyleSheet(style_sheet(self.p))
         for window in (self.window, self.listen, self.settings):
             if window:
@@ -194,7 +229,10 @@ class Controller(QObject):
     def _save_ui(self):
         try:
             timbre = getattr(self.audio, 'kind', DEFAULT_TIMBRE)
-            self.preferences.save_ui(theme=self.p.name, view=self.window.panel.view(),
+            self.preferences.save_ui(theme=self.p.name, game=self.game, view=self.views['desert_bus'],
+                                     snow_view=self.views['snow_day'],
+                                     snow_setup='shown' if self.snow_setup_shown else '',
+                                     snow_style=self.snow_style, song_setup='shown' if self.song_setup_shown else '',
                                      timbre=timbre, timbre_path=str(self.pack_path) if self.pack_path else '',
                                      timbre_preset='%d:%d' % self.pack_preset if self.pack_preset else '',
                                      guard='on' if self.guard else 'off',
@@ -202,10 +240,129 @@ class Controller(QObject):
         except OSError:
             pass
 
+    def _view_changed(self, view):
+        self.views[self.game] = view
+        self._save_ui()
+
+    # -- game -------------------------------------------------------------
+    def set_game(self, game):
+        """Desert Bus or Snowday: the window takes the game's colours, views and card, and
+        the song is arranged again for that game's guitar."""
+        if game == self.game:
+            return
+        self.game = game
+        self.window.set_game(game)
+        self.window.panel.set_game(game, self.views[game])
+        if self.listen:
+            self.listen.set_game(game, self.views[game])
+        self.set_theme(self.p.name)
+        self._edit(game=game)
+        if self.settings:
+            self._fill_settings()
+            self._fill_details()
+        self._show_song_card()
+        if game == 'snow_day' and not self.snow_setup_shown and self.snow_style == GENERAL:
+            self.open_snow_setup()
+
+    def set_snow_style(self, style):
+        """Snowday 通用 or 曲谱; the piece is arranged again (曲谱 plans its own song)."""
+        if style == self.snow_style:
+            return
+        self.snow_style = style
+        self.window.style_switch.set_value(style)
+        self._save_ui()
+        self._edit(snow_song=style == SONG)
+        self._show_song_card()
+
+    def open_snow_setup(self):
+        """Snowday's import steps: the shared fret song (opens by itself the first time
+        Snowday is chosen), or in 曲谱模式 the piece's own song (the first time one is ready)."""
+        song = self.song_code if self.snow_style == SONG else None
+        if song:
+            self.song_setup_shown = True
+        else:
+            self.snow_setup_shown = True
+        self._save_ui()
+        if self.snow_dialog is not None:
+            if self.snow_dialog.song == song:
+                self.snow_dialog.raise_()
+                self.snow_dialog.activateWindow()
+                return
+            self.snow_dialog.close()
+        dialog = self.snow_dialog = SnowSetupDialog(self.p, self.window, song)
+        dialog.finished.connect(lambda _=None: self._snow_setup_closed(dialog))
+        if song:
+            dialog.copied.connect(self._song_copied)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _snow_setup_closed(self, dialog):
+        dialog.deleteLater()
+        if self.snow_dialog is dialog:
+            self.snow_dialog = None
+
+    def copy_song(self):
+        """Copy the code of the game song the card shows."""
+        if self.snow_style == SONG:
+            if self.song_code:
+                copy_text(self.song_code[0])
+                self._song_copied()
+        else:
+            copy_text(snow_day_import_code())
+            self.window.copy_button.setText(' '+tr('snow.copied'))
+
+    def _song_copied(self):
+        if self.song_code and self.digest:
+            self.song_codes[self.digest] = self.song_code[1]
+            try:
+                self.preferences.save_song_code(self.digest, self.song_code[1])
+            except OSError:
+                pass
+        self._show_song_card()
+
+    def _show_song_card(self):
+        """Snowday's game song: the shared fret song, or this piece's own and whether the
+        code last copied for it is still the one to import."""
+        w = self.window
+        w.export_song.setVisible(self.game == 'snow_day' and self.song_code is not None)
+        w.popover_note.setVisible(self.snow_style == SONG)
+        if self.snow_style == GENERAL:
+            w.set_song_card('Sloppy Player', tr('song.general_meta'), tr('song.general_status'), 'muted', tr('snow.copy'))
+            return
+        a = self.arrangement
+        if self.song is None:
+            w.set_song_card(status=tr('song.no_song'))
+            return
+        if self.busy or a is None or a.song_plan is None:
+            w.set_song_card(status=tr('song.busy'))
+            return
+        plan = a.song_plan
+        if not plan.fits:
+            reason = (tr('song.too_long', steps=f'{len(plan.sequence):,}') if len(plan.sequence) > snowsong.MAX_STEPS
+                      else tr('song.too_many', fingerings=f'{len(plan.fingerings):,}'))
+            w.set_song_card(status=reason, tone='warn', note=tr('song.fallback'))
+            return
+        name = self.song_code[1]
+        meta = tr('song.meta', steps=f'{len(plan.sequence):,}', fingerings=f'{len(plan.fingerings):,}')
+        copied = self.song_codes.get(self.digest)
+        if copied == name:
+            w.set_song_card(name, meta, tr('song.copied'), 'ok', tr('song.copy'))
+        elif copied:
+            w.set_song_card(name, meta, tr('song.changed'), 'warn', tr('song.copy'), primary=True)
+        else:
+            w.set_song_card(name, meta, tr('song.ready'), 'muted', tr('song.copy'))
+
+    def _show_arrangement_card(self):
+        c, a = self.config, self.arrangement
+        played = (tr('main.played_value', played=f'{a.stats["played_notes"]:,}', total=f'{a.stats["selected_notes"]:,}')
+                  if a and not self.busy else '')
+        self.window.set_arrangement_summary(tr('mode.'+c.mode), f'{c.simplify:.0%}', f'{c.speed:.2f}×', played)
+
     # -- status -----------------------------------------------------------
     def _set_status(self, text):
-        if self.window.status.text() != text:
-            self.window.status.setText(text)
+        if self.window.status.full != text:
+            self.window.set_status(text)
 
     def _error(self, title, text):
         QMessageBox.warning(self.window, title, text)
@@ -254,10 +411,10 @@ class Controller(QObject):
 
     def _apply_config_to_ui(self):
         w, c = self.window, self.config
-        widgets = (w.mode_combo, w.simplify_slider, w.speed_slider, w.speed_box)
+        widgets = (w.mode_switch, w.simplify_slider, w.speed_slider, w.speed_box)
         for widget in widgets:
             widget.blockSignals(True)
-        w.mode_combo.setCurrentIndex(w.mode_combo.findData(c.mode))
+        w.mode_switch.set_value(c.mode)
         w.simplify_slider.setValue(round(c.simplify*20))
         w.simplify_slider.setToolTip(tr('simplify_tip.guitar' if c.mode == 'guitar' else 'simplify_tip.auto'))
         w.simplify_value.setText(f'{c.simplify:.0%}')
@@ -267,6 +424,7 @@ class Controller(QObject):
             widget.blockSignals(False)
         self._fill_tracks()
         self._update_restore()
+        self._show_arrangement_card()
         if self.settings:
             self._fill_settings()
 
@@ -314,11 +472,12 @@ class Controller(QObject):
             song = read_song(path)
             checkpoint()
             digest = file_hash(path)
-            return song, digest, preferences.get(digest) or Config()
+            return song, digest, preferences.get(digest) or default_config(song)
         self._load(song_title(path), work)
 
     def paste_sheet(self):
-        """A box to paste an ml3czus-autoplayer sheet into; it opens like a file."""
+        """A box to paste a Snowday song code or an ml3czus-autoplayer sheet into; it opens
+        like a file."""
         dialog = self.sheet_dialog = SheetDialog(self.p, self.window)
         dialog.opened.connect(self.load_text)
         dialog.show()
@@ -328,9 +487,9 @@ class Controller(QObject):
         preferences = self.preferences
 
         def work():
-            song = read_sheet(text, title)
+            song = read_text(text, title)
             digest = hashlib.sha256(text.encode('utf-8')).hexdigest()
-            return song, digest, preferences.get(digest) or Config()
+            return song, digest, preferences.get(digest) or default_config(song)
         self._load(title, work)
 
     def _load(self, title, work):
@@ -338,6 +497,7 @@ class Controller(QObject):
         self.stop()
         self.rebuild_timer.stop()
         self.song = self.digest = None
+        self.song_code = None
         self._analysis = None
         self._analyzed = set()
         self._invalidate()
@@ -349,6 +509,7 @@ class Controller(QObject):
         w.title.set_full_text(title)
         w.subtitle.setText('')
         w.summary.setText('')
+        w.model_hint.hide()
         self._set_status(tr('status.reading'))
         self.busy = True
         self.worker.submit('loaded', token, work)
@@ -375,6 +536,8 @@ class Controller(QObject):
             self.window.summary.setText(tr('status.arranging'))
             self._set_status(tr('status.arranging'))
         self._update_controls()
+        self._show_song_card()
+        self._show_arrangement_card()
 
     def _analysis_key(self, config):
         """What the speed-independent analysis depends on, or None if none is needed."""
@@ -413,9 +576,12 @@ class Controller(QObject):
         self._update_controls()
 
     def _loaded(self, data):
+        if data[0].game_song:            # a Snowday song: play it as one
+            self.set_snow_style(SONG)
+            self.set_game('snow_day')
         self.song, self.digest, config = data
         self._loading = False
-        self.config = config
+        self.config = config = replace(config, game=self.game, snow_song=self.snow_style == SONG)
         w = self.window
         w.subtitle.setText(tr('main.subtitle', tracks=len(self.song.sources), duration=clock(self.song.duration/config.speed)))
         self._apply_config_to_ui()
@@ -430,7 +596,7 @@ class Controller(QObject):
         if old is not None and old.song is a.song and old.config.speed != a.config.speed:
             self.start *= old.config.speed/a.config.speed
         self.start = min(self.start, a.duration)
-        self.original = VisualScore.from_song(a.song, a.config.speed, a.selected)
+        self.original = VisualScore.from_song(a.song, a.config.speed, a.selected, a.config.sources)
         self.arranged = VisualScore.from_arrangement(a)
         self.marks = change_marks(a)
         w = self.window
@@ -438,6 +604,14 @@ class Controller(QObject):
         w.title.set_full_text(song_title(a.song.path))
         w.subtitle.setText(tr('main.subtitle', tracks=len(a.song.sources), duration=clock(a.duration)))
         w.summary.setText(self._summary(a))
+        w.summary.setVisible(bool(w.summary.text()))
+        played, total = a.stats['played_notes'], a.stats['selected_notes']
+        w.played_tile.set_values(f'{played:,}', f'/ {total:,}')
+        w.moved_tile.set_values(f'{sum(n for shift, n in a.stats["shifts_semitones"].items() if shift):,}')
+        w.model_hint.setVisible(self._model_would_help(a))
+        plan = a.song_plan
+        self.song_code = snowsong.song_code(a, plan, song_title(a.song.path)) if plan is not None and plan.fits else None
+        w.strip.set_data(w.panel.steps, fret_positions(a))
         try:
             self.preferences.save(self.digest, a.config)
         except OSError:
@@ -448,10 +622,14 @@ class Controller(QObject):
             self._fill_details()
         self._set_status(tr('status.ready' if a.strikes else 'status.nothing'))
         self._update_controls()
+        self._show_arrangement_card()
+        self._show_song_card()
+        if self.game == 'snow_day' and self.snow_style == SONG and self.song_code and not self.song_setup_shown:
+            self.open_snow_setup()
 
     @staticmethod
     def _summary(a):
-        """What will be played, and why notes are missing if any are."""
+        """Why notes are missing or cut short, beyond the counts the tiles show."""
         stats = a.stats
         rec = stats.get('recommendation') or {}
         lines = []
@@ -459,16 +637,29 @@ class Controller(QObject):
             lines.append(tr('summary.in_range'))
         elif rec:
             lines.append(tr('summary.chosen', mode=tr('mode.'+rec['chosen'])))
-        played, total = stats['played_notes'], stats['selected_notes']
-        lines.append(tr('summary.all', total=f'{total:,}') if played == total
-                     else tr('summary.played', played=f'{played:,}', total=f'{total:,}'))
-        moved = sum(count for shift, count in stats['shifts_semitones'].items() if shift)
-        if moved:
-            lines.append(tr('summary.moved', count=f'{moved:,}'))
+        played = stats['played_notes']
         for reason, count in stats['drop_reasons'].items():
             lines.append(tr('missing.'+reason, count=f'{count:,}'))
+        if stats.get('tab_fingering'):
+            lines.append(tr('summary.tab'))
+        if a.song.game_song and a.config.mode == 'raw' and a.config.game == 'snow_day':
+            lines.append(tr('summary.code'))
+        x = stats.get('x_notes')
+        if x:
+            if not a.config.game_profile.slap_key:
+                lines.append(tr('summary.x_off', count=f'{x["moments"]:,}'))
+            else:
+                if x['played']:
+                    lines.append(tr('summary.x', count=f'{x["played"]:,}'))
+                if x['moments'] > x['played']:
+                    lines.append(tr('summary.x_skipped', count=f'{x["moments"]-x["played"]:,}'))
+        cut = stats.get('cut_notes')
+        if cut:
+            lines.append(tr('summary.cut', count=f'{cut:,}'))
+            if cut > .1*played:
+                lines.append(tr('summary.cut_hint'))
         analysis = stats.get('analysis', stats.get('joint', {}))
-        if analysis.get('fallback_reason'):
+        if analysis.get('fallback_reason') and music_model.model_source():
             lines.append(tr('summary.fallback'))
         return '\n'.join(lines)
 
@@ -564,8 +755,11 @@ class Controller(QObject):
         else:
             shown = self.start
         w.panel.set_position(shown)
+        if self.game == 'snow_day':
+            w.strip.set_position(shown)
         duration = self.arrangement.duration if self.arrangement else 0
-        w.time_label.setText(f'{clock(shown)} / {clock(duration)}')
+        w.time_label.setText(clock(shown))
+        w.duration_label.setText(clock(duration))
         if state.status != self._last_status or state.status in ('countdown', 'paused'):
             self._transport_status(state)
         self._last_status = state.status
@@ -597,6 +791,8 @@ class Controller(QObject):
             else:
                 self._set_status(tr('status.finished'))
             self._calibrating = False
+        elif state.status == 'error':
+            self._set_status(tr('status.stopped'))
 
     def _update_controls(self, state=None):
         state = state or self.player.state
@@ -609,12 +805,15 @@ class Controller(QObject):
                                 (w.stop_button, active or self.busy),
                                 (w.listen_button, ready),
                                 (w.export_button, ready),
-                                (w.mode_combo, self.song is not None)):
+                                (w.snow_export, ready),
+                                (w.copy_button, self.snow_style == GENERAL or self.song_code is not None),
+                                (w.mode_switch, self.song is not None)):
             if widget.isEnabled() != enabled:
                 widget.setEnabled(enabled)
-        text = ' '+tr('main.resume' if held else 'main.pause')
-        if w.pause_button.text() != text:
-            w.pause_button.setText(text)
+        tip = tr('main.resume' if held else 'main.pause')
+        if w.pause_button.toolTip() != tip:
+            w.pause_button.setToolTip(tip)
+            w.pause_button.set_icon('play_solid' if held else 'pause_solid')
 
     def _poll_hotkeys(self):
         if not self.global_hotkeys:
@@ -659,6 +858,7 @@ class Controller(QObject):
                 self._loading = False
                 self._set_status('')
                 self.window.summary.setText('')
+                self.window.model_hint.hide()
                 self._update_controls()
                 self._error(tr('error.title.load'), data)
 
@@ -668,6 +868,7 @@ class Controller(QObject):
             return
         if self.listen is None:
             self.listen = ListenWindow(self.audio, self.p)
+            self.listen.set_game(self.game, self.views[self.game])
             self.listen.timbre_chosen.connect(self.set_timbre)
             self.listen.timbre.set_value(getattr(self.audio, 'kind', DEFAULT_TIMBRE))
             self.listen.closed.connect(self._listen_closed)
@@ -731,7 +932,12 @@ class Controller(QObject):
             s.auto_volume.toggled.connect(self.set_auto_volume)
             self._show_timbre()
             s.report_button.clicked.connect(self.export_report)
+            s.model_download.clicked.connect(lambda: self.install_model(music_model.ENCODER_URL))
+            s.model_file.clicked.connect(self.install_model_file)
+            s.model_cancel.clicked.connect(self.installer.stop.set)
+            s.model_remove.clicked.connect(self.remove_model)
             s.finished.connect(self._settings_closed)
+            self._show_model()
             self._fill_settings()
             self._fill_details()
         self.settings.show()
@@ -852,6 +1058,68 @@ class Controller(QObject):
         self._show_timbre()
         self._save_ui()
 
+    # -- analysis model ------------------------------------------------------
+    def open_model_settings(self):
+        self.open_settings()
+        self.settings.show_page('arrangement')
+
+    def _show_model(self, progress=None):
+        """Settings show the model's state; while installing, the latest progress."""
+        if progress is not None:
+            self._model_progress = progress
+        elif not self.installer.running():
+            self._model_progress = None
+        if self.settings:
+            self.settings.show_model(music_model.model_source(), self._model_progress)
+
+    def install_model(self, source):
+        if not self.installer.running():
+            self.installer.start(source)
+            self._show_model((0, music_model.ENCODER_BYTES))
+
+    def install_model_file(self):
+        path, _ = QFileDialog.getOpenFileName(self.settings, tr('settings.model_file'), self._last_dir,
+                                              tr('settings.model_filter'))
+        if path:
+            self.install_model(path)
+
+    def remove_model(self):
+        try:
+            music_model.remove_encoder()
+        except OSError as exc:
+            self._error(tr('error.title.model'), str(exc))
+            return
+        self._model_changed()
+
+    def _model_installed(self):
+        self._model_changed()
+        self._set_status(tr('status.model_installed'))
+        threading.Thread(target=music_model.preload, daemon=True, name='model-preload').start()
+
+    def _model_failed(self, reason):
+        self._show_model()
+        self._error(tr('error.title.model'), reason)
+
+    def _model_changed(self):
+        """Arrange the current song again, now with (or without) the model. Not during a
+        performance: then the next arrangement uses it."""
+        forget_analysis()
+        self._show_model()
+        if self.song and not self._performing():
+            self.worker.cancel()
+            self._analysis = None
+            self._analyzed.clear()
+            self._invalidate()
+            self.rebuild()
+
+    @staticmethod
+    def _model_would_help(a):
+        """The model would have taken part in this arrangement but is not installed."""
+        if music_model.model_source():
+            return False
+        analysis = a.stats.get('analysis', a.stats.get('joint', {}))
+        return bool(analysis.get('fallback_reason')) or (a.stats.get('guitarize') or {}).get('role_backend') == 'rule'
+
     def _settings_closed(self):
         self.settings.deleteLater()
         self.settings = None
@@ -878,6 +1146,7 @@ class Controller(QObject):
         s.repeat.setValue(round(c.repeat_interval*1000))
         s.tuning.setValue(c.tuning_offset)
         s.end_guard.setChecked(c.end_guard)
+        s.end_guard.setVisible(c.game_profile.end_guard)
         s.guard.setChecked(self.guard)
         s.hotkeys.setChecked(self.global_hotkeys)
         for widget in widgets:
@@ -898,7 +1167,7 @@ class Controller(QObject):
                  tr('details.onsets', share=f'{s["onset_retention"]:.1%}'),
                  tr('details.delay', mean=f'{s["mean_delay_ms"]:.1f}', max=f'{s["max_delay_ms"]:.1f}'),
                  tr('details.rolled', count=s['rolled_groups_over_six']),
-                 end_guard_text(s.get('end_guard')),
+                 *([end_guard_text(s.get('end_guard'))] if a.config.game_profile.end_guard else []),
                  tr('details.shifts', shifts=shifts),
                  tr('details.dropped', dropped=dropped or tr('details.none'))]
         rec = s.get('recommendation')
@@ -972,6 +1241,22 @@ class Controller(QObject):
             except Exception as exc:
                 self._error(tr('error.title.export'), str(exc))
 
+    def export_song(self):
+        """The piece's game song (曲谱模式) as a text file, to share: its code, and the sheet
+        for playing it by hand."""
+        if not self.song_code:
+            return
+        default = str(Path(self._last_dir or '.')/(Path(self.song.path).stem+'_snowday.txt'))
+        path, _ = QFileDialog.getSaveFileName(self.window, tr('dialog.export_song'), default, tr('dialog.filter_song'))
+        if path:
+            try:
+                code, name = self.song_code
+                sheet = handsheet.write(self.arrangement, name)
+                Path(path).write_text(f'{tr("hand.code")}\n\n{code}\n\n\n{sheet}', encoding='utf-8')
+                self._set_status(tr('status.exported', name=Path(path).name))
+            except OSError as exc:
+                self._error(tr('error.title.export'), str(exc))
+
     def show_sheet(self):
         """The arrangement as an ml3czus-autoplayer sheet, to copy or save."""
         if not self.arrangement:
@@ -997,15 +1282,18 @@ class Controller(QObject):
     def close(self):
         self.timer.stop()
         self.rebuild_timer.stop()
+        self.window.popover.hide()
         self.worker.close()
+        self.installer.stop.set()
         if self.listen:
             self.listen.close()
         self.audio.stop()
         self.player.stop()
         if self.settings:
             self.settings.close()
-        if self.sheet_dialog:
-            self.sheet_dialog.close()
+        for dialog in (self.sheet_dialog, self.snow_dialog):
+            if dialog:
+                dialog.close()
 
 
 def run():

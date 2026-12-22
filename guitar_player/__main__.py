@@ -5,7 +5,7 @@ from .arrange import arrange
 from .export import export, write_midi, write_report
 from .midi import read_song
 from .i18n import start, tr
-from .model import ARRANGERS, DENSITIES, MODES, Config
+from .model import ARRANGERS, DENSITIES, GAMES, MODES, Config
 from .prefs import Preferences
 from . import __version__
 
@@ -22,7 +22,8 @@ def main():
     parser.add_argument('--octave', type=int, default=None)
     parser.add_argument('--max-voices', type=int, default=None, help=tr('cli.max_voices'))
     parser.add_argument('--simplify', type=float, default=0, help=tr('cli.simplify'))
-    parser.add_argument('--tuning-offset', type=int, default=1, help=tr('cli.tuning'))
+    parser.add_argument('--tuning-offset', type=int, default=0, help=tr('cli.tuning'))
+    parser.add_argument('--game', choices=tuple(GAMES), default='desert_bus', help=tr('cli.game'))
     parser.add_argument('--gap-ms', type=float, default=0)
     parser.add_argument('--repeat-ms', type=float, default=0, help=tr('cli.repeat'))
     parser.add_argument('--speed', type=float, default=1)
@@ -41,7 +42,7 @@ def main():
     try:
         song = read_song(args.analyze)
         config = Config(mode=args.mode, arranger=args.arranger,density=args.density, octave=args.octave,
-            max_voices=args.max_voices, simplify=args.simplify,tuning_offset=args.tuning_offset,
+            max_voices=args.max_voices, simplify=args.simplify,tuning_offset=args.tuning_offset,game=args.game,
             speed=args.speed, hold=args.hold_ms/1000,gap=args.gap_ms/1000,repeat_interval=args.repeat_ms/1000,
             melody_source=args.melody_source, bass_source=args.bass_source)
         result = arrange(song, config)
