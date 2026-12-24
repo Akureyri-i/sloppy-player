@@ -31,6 +31,18 @@ Sloppy Player 是为两款 Roblox 游戏里的吉他做的：[Desert Bus](https:
 
 <img src="assets/snowday.zh-CN.png" alt="雪天的界面：歌曲栏、指板和指法谱">
 
+## 快速上手
+
+1. 在 [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) 下载 `SloppyPlayer-1.2.0-win64.zip`，解压到任意位置。
+2. 运行 `SloppyPlayer.exe`，打开乐谱（或把文件拖进窗口）。
+3. 选择“试听”，听一遍编配结果。
+4. 按 **F1**，在 3 秒内切换到游戏并拿好吉他。**F2** 暂停，**F3** 停止。
+
+在雪天中演奏时，先在窗口最上方选择“雪天”，再按“导入步骤”把歌曲导入游戏并选择它。步骤和各项设置见[使用指南](USER_GUIDE.zh-CN.md)。
+
+> [!IMPORTANT]
+> Sloppy Player 会模拟键盘输入。使用前请自行了解 Roblox 及所在游戏的规则，风险自负。本项目与 Roblox 公司及 Desert Bus、雪天的开发者无关。
+
 ## 技术亮点
 
 **钢琴谱也能弹。** 钢琴曲横跨七个八度，Roblox 的吉他只有三个半。Sloppy Player 不把放不下的音直接扔掉：本地音乐模型（M2BERT）读谱，判断哪些音属于同一个声部；优化器再按八度移动音符，让每个声部保持连贯、乐句保持原来的走向。以《枫叶拉格》为例，2,568 个音弹出了 2,567 个，其中 384 个移了八度。在巴赫众赞歌上，声部模型找到同一声部下一个音的准确率是 97.3%。
@@ -39,11 +51,11 @@ Sloppy Player 是为两款 Roblox 游戏里的吉他做的：[Desert Bus](https:
 
 **照吉他谱弹。** 打开带六线谱的 MusicXML，雪天会用谱上的弦和品演奏，闷音（X）用击弦键弹，琶音从低到高依次弹出。同一把吉他的五线谱和六线谱只读一遍。
 
-**雪天的每首曲子有自己的指法。** 选择“曲谱”演奏方式，播放器会为整首曲子安排指法，编成一首可以导入游戏的歌曲，按键约为通用方式的三分之一。歌曲码里带着整份演奏：朋友粘贴到自己的播放器里就能弹；没有播放器的人，可以照导出的手弹谱自己弹。
+**雪天的每首曲子有自己的指法。** 选择“曲谱”演奏方式，播放器会为整首曲子安排指法，编成一首可以导入游戏的歌曲，按键约为通用方式的四分之一到三分之一。歌曲码里带着整份演奏：朋友粘贴到自己的播放器里就能弹；没有播放器的人，可以照导出的手弹谱自己弹。
 
-**毫秒级的时间精度。** 每个音都在它在曲中的时刻按下。演奏时发键线程用最高优先级和高精度计时器，Python 解释器每 0.5 ms 就切换一次线程。一次游戏内测试录音中，95% 的时刻与计划相差不到 2.6 ms。
+**毫秒级的时间精度。** 每个音都在它在曲中的时刻按下。演奏时发键线程用最高优先级和高精度计时器，Python 解释器每 0.5 ms 就切换一次线程。在 Desert Bus 中的一次测试录音里，95% 的时刻与计划相差不到 2.6 ms。
 
-**按游戏的实际行为设计。** 每个音都发品位键和弦键；各根弦独立松开，其他弦上的音继续响。游戏里 44 个音高的余音长度都实测过；如果某个音正好落在游戏会“吞掉”重复音的时刻，就把它挪开几毫秒。
+**按每款游戏的实际行为设计。** 在 Desert Bus 中，每个音都发品位键和弦键；各根弦独立松开，其他弦上的音继续响。44 个音高的余音长度都实测过；如果某个音正好落在游戏会“吞掉”重复音的时刻，就把它挪开一点，通常不到 50 ms。在雪天中，同一根弦再弹一次，前一个音就会停下，所以选弦时会尽量让还在响的音响完，并写出有多少个音被截短。
 
 **全部在你的电脑上运行。** 模型随程序附带，用 CPU 运行，不需要显卡，不需要账号，没有遥测，程序也从不联网。一首普通长度的曲子几秒就能编配好。
 
@@ -53,6 +65,7 @@ Sloppy Player 是为两款 Roblox 游戏里的吉他做的：[Desert Bus](https:
 
 <div align="center">
 <a href="https://www.youtube.com/watch?v=5cWug4iWrBU"><img src="assets/video.jpg" alt="Sloppy Player 演示视频" width="720"></a>
+<br><sub>视频用 1.0 版录制，现在的界面已经更新。</sub>
 </div>
 
 ## 功能
@@ -86,18 +99,6 @@ Sloppy Player 是为两款 Roblox 游戏里的吉他做的：[Desert Bus](https:
 
 配色默认跟随游戏，Desert Bus 和雪天各有一套，也可以选择霜白、宣纸、夜幕、琥珀或霓虹。界面支持七种语言：English、Español、Português (Brasil)、Русский、Bahasa Indonesia、简体中文、繁體中文。
 
-## 快速上手
-
-1. 在 [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) 下载 `SloppyPlayer-1.2.0-win64.zip`，解压到任意位置。
-2. 运行 `SloppyPlayer.exe`，打开乐谱（或把文件拖进窗口）。
-3. 选择“试听”，听一遍编配结果。
-4. 按 **F1**，在 3 秒内切换到游戏并拿好吉他。**F2** 暂停，**F3** 停止。
-
-在雪天中演奏时，先在窗口最上方选择“雪天”，再按“导入步骤”把歌曲导入游戏并选择它。步骤和各项设置见[使用指南](USER_GUIDE.zh-CN.md)。
-
-> [!IMPORTANT]
-> Sloppy Player 会模拟键盘输入。使用前请自行了解 Roblox 及所在游戏的规则，风险自负。本项目与 Roblox 公司及 Desert Bus、雪天的开发者无关。
-
 ## 常见问题
 
 <details>
@@ -118,6 +119,8 @@ Sloppy Player 是为两款 Roblox 游戏里的吉他做的：[Desert Bus](https:
 - **同一个音重复得非常快**：游戏可能吞掉其中一部分。
 
 听起来太挤时，可以试试“简化”、降低“速度”、少选几条音轨，或者换成“吉他化”，再试听一遍。
+
+想自己为 Desert Bus 扒谱或改谱，请看[制谱指南](SCORE_GUIDE.zh-CN.md)。
 </details>
 
 <details>
@@ -130,6 +133,20 @@ Roblox 很可能正以管理员身份运行，Windows 会拦住普通程序发�
 <summary><b>Windows 提示“Windows 已保护你的电脑”。</b></summary>
 
 程序没有代码签名。选择 **更多信息**，再选择 **仍要运行**。如果你更放心自己构建，完整源码都在这个仓库里。
+</details>
+
+<details>
+<summary><b>杀毒软件报毒怎么办？</b></summary>
+
+有少数杀毒引擎会报毒，给出的是笼统的名称。用 PyInstaller 打包、又会模拟按键的程序，容易被推测规则当成可疑程序。请只从 [Releases](https://github.com/Akureyri-i/sloppy-player/releases) 下载：每个版本的页面都有 VirusTotal 报告和 SHA-256 校验值，可以核对下载的文件是不是原版。你也可以用这里的源码自己构建。
+</details>
+
+<details>
+<summary><b>怎么更新到新版本？</b></summary>
+
+关闭播放器，把新版本解压到新文件夹，再删掉旧文件夹。设置不在程序文件夹里，会保留下来。
+
+从 1.1.0 或更早的版本更新时：按键时长、间隔和音高校准以前按曲子保存，现在适用于所有曲子。如果以前改过，请在“设置”的“按键”页中重新设置一次。
 </details>
 
 <details>
@@ -171,12 +188,15 @@ python -m venv .venv
 
 测试：`.venv\Scripts\python -m unittest discover -s tests`
 
-打包发布版：
+打包发布版时，请使用单独的环境，以免打包进别的库：
 
 ```
-.venv\Scripts\python -m pip install pyinstaller
-.venv\Scripts\python tools/build_exe.py
+python -m venv .venv-build
+.venv-build\Scripts\python -m pip install -r requirements.txt pyinstaller==6.22.3
+.venv-build\Scripts\python tools/build_exe.py
 ```
+
+正式发布的程序使用不带 OpenBLAS 的 NumPy，能小 20 MB，编译命令写在 `tools/build_exe.py` 开头。
 
 `models/m2bert/` 里两个小模型的训练脚本在 `tools/`，说明见[模型说明](models/m2bert/MODEL_CARD.md)；训练数据不在仓库中。
 </details>

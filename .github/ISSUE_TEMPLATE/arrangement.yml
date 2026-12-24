@@ -14,6 +14,17 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: game
+    attributes:
+      label: Game
+      description: Chosen at the top of the window. For Snowday, also the play style.
+      options:
+        - Desert Bus
+        - Snowday, Song play style
+        - Snowday, General play style
+    validations:
+      required: true
+  - type: dropdown
     id: mode
     attributes:
       label: Arrangement

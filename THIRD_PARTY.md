@@ -47,7 +47,7 @@ The release folder contains these packages as built by PyInstaller; their licens
 | Package | License |
 | --- | --- |
 | Python 3.12 | PSF License |
-| PySide6 / Qt 6 (Core, Gui, Widgets) | LGPL-3.0. The Qt libraries are separate DLLs in the folder and can be replaced. Qt source: <https://code.qt.io> |
+| PySide6 / Qt 6 (Core, Gui, Svg, Widgets) | LGPL-3.0. The Qt libraries are separate DLLs in the folder and can be replaced. Qt source: <https://code.qt.io> |
 | ONNX Runtime | MIT |
 | NumPy | BSD-3-Clause |
 | mido, keyboard | MIT |

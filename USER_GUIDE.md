@@ -83,7 +83,7 @@ Snowday's guitar changes fingering through a *song* (歌曲): a list of steps, e
 | Play style | What it does |
 | --- | --- |
 | **General** | One song named "Sloppy Player" for every piece; each step holds all six strings at one fret. Import it once per Roblox account. |
-| **Song** | A song of its own for each piece; each step sets the fret of every string. About a third of the key presses of General, but every piece has to be imported. |
+| **Song** | A song of its own for each piece; each step sets the fret of every string. A quarter to a third of the key presses of General, but every piece has to be imported. |
 
 ### Importing a song
 
