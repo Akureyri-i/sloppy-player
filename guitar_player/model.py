@@ -98,11 +98,6 @@ class Source:
     low: int
     high: int
 
-    @property
-    def label(self):
-        return tr('source.drums' if self.channel == 9 else 'source.label', track=self.track+1,
-                  channel=self.channel+1, name=self.name, count=self.count)
-
 
 @dataclass(frozen=True)
 class GameSong:
@@ -208,6 +203,10 @@ class Config:
     @property
     def game_profile(self):
         return GAMES[self.game]
+
+    @property
+    def plays_song(self):
+        return self.snow_song and self.game == 'snow_day'
 
     @property
     def tuning(self):

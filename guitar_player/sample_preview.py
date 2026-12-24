@@ -13,6 +13,7 @@ import ctypes
 from ctypes import wintypes
 import os
 from pathlib import Path
+import random
 import threading
 
 import mido
@@ -173,7 +174,8 @@ def knock(rate=RATE):
     """A muted strum, unit RMS over its first 60 ms: filtered noise that dies away fast.
     Packs hold plucked notes only."""
     t = np.arange(int(.12*rate))/rate
-    noise = np.random.default_rng(1).standard_normal(len(t))
+    noise = random.Random(1)
+    noise = np.array([noise.gauss(0, 1) for _ in t])
     spectrum, freqs = np.fft.rfft(noise), np.fft.rfftfreq(len(t), 1/rate)
     spectrum *= np.exp(-.5*(np.log2(np.maximum(freqs, 1)/900)/1.2)**2)       # around 900 Hz, 1.2 octaves
     sound = np.fft.irfft(spectrum, len(t))*np.exp(-t/.022)*np.minimum(1, t/.001)

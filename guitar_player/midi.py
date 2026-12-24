@@ -4,6 +4,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict, deque
 from pathlib import Path
+import re
 
 import mido
 
@@ -77,6 +78,22 @@ def x_notes(notes, guitar, ticks_per_beat):
     return [n for group in moments.values() if len(group) > 1 for n in group]
 
 
+WESTERN = re.compile(rb'[A-Za-z][\x80-\xff]{2}[A-Za-z]')      # two accented letters inside a word, as in Canção
+
+
+def decoded(name):
+    """A track's name as its author wrote it. MIDI files do not say how their text is encoded, and
+    mido reads it as Latin-1, which keeps every byte: most names are UTF-8, those of older Chinese
+    programs GB2312, and Western ones may really be Latin-1."""
+    raw = name.encode('latin1')
+    for encoding in ('utf-8',) if WESTERN.search(raw) else ('utf-8', 'gb2312'):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return name
+
+
 def read_midi(path, midi=None) -> Song:
     """midi: an already built mido.MidiFile for path (an imported MusicXML score)."""
     checkpoint(tr('progress.read'))
@@ -90,7 +107,8 @@ def read_midi(path, midi=None) -> Song:
     for ti, track in enumerate(midi.tracks):
         checkpoint()
         tick = 0
-        track_names[ti] = track.name.replace('\x00', '').strip() or f'Track {ti + 1}'
+        name = decoded(track.name) if from_file else track.name
+        track_names[ti] = name.replace('\x00', '').strip() or f'Track {ti + 1}'
         for order, msg in enumerate(track):
             if msg.time < 0:
                 raise ValueError(tr('error.midi.negative'))

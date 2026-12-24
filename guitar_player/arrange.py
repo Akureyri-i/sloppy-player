@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import replace
 from bisect import bisect_right
+from functools import lru_cache
 from statistics import median
 from .jobs import checkpoint
 
@@ -140,11 +141,12 @@ def best_offset(notes, target=None, bounds=(NOTE_MIN, NOTE_MAX)):
     return min(range(-60, 61, 12), key=lambda o: (cost(o), abs(o)))
 
 
+@lru_cache(maxsize=None)
 def octave_candidates(pitch, density='complete', bounds=(NOTE_MIN, NOTE_MAX)):
     limit = {'conservative': 12, 'balanced': 24, 'complete': 120}[density]
-    return sorted((p for p in range(bounds[0], bounds[1] + 1)
-                   if (p - pitch) % 12 == 0 and abs(p - pitch) <= limit),
-                  key=lambda p: (abs(p - pitch), p))
+    return tuple(sorted((p for p in range(bounds[0], bounds[1] + 1)
+                         if (p - pitch) % 12 == 0 and abs(p - pitch) <= limit),
+                        key=lambda p: (abs(p - pitch), p)))
 
 
 def fold_voice(notes, density, base=None, target=68, ceilings=None, bounds=(NOTE_MIN, NOTE_MAX)):
@@ -246,23 +248,36 @@ def assign_strings(voices, max_voices=6, previous=None, occupied=None, at=0., tu
 
 
 def arrange(song: Song, config: Config = Config()) -> Arrangement:
-    from .engine import arrange_once, play_x_notes, recommend, recommend_guitar, tab_fingering
-    tab = None
-    if config.mode == 'auto':
-        result = recommend(song, config)
-    elif config.mode == 'guitar':
-        result = recommend_guitar(song, config)
-    else:
-        # 原样演奏 keeps the strings and frets a sheet or a guitar tab chose; 还原 may arrange it anew.
-        if config.mode == 'raw':
-            tab = (song.tab, None) if song.game_song and config.game == 'snow_day' else tab_fingering(song, config)
-        fingering = (tab[0] if tab else song.fingering) if config.mode == 'raw' else None
-        result = arrange_once(song, config, fingering=fingering)
-        result.stats['tab_fingering'] = bool(tab) and song.game_song is None
-    if config.snow_song and config.game == 'snow_day':
-        from .snowsong import song_arrangement
+    from .engine import play_x_notes
+    if config.plays_song:
+        from .snowsong import SCORE_TIME, at_speed, song_arrangement
+        # Arranged at the score's own speed: another speed or key timing keeps the song.
+        result, tab = _arrange(song, replace(config, **SCORE_TIME))
         result = song_arrangement(result, *(tab or ()), given=song.game_song if config.mode == 'raw' else None)
-    return play_x_notes(result)
+        if result.song_plan.fits:
+            return play_x_notes(at_speed(result, config))
+        # Too long for one song of the game: played as in 通用模式.
+        general, _ = _arrange(song, replace(config, snow_song=False))
+        return play_x_notes(replace(general, config=config, song_plan=result.song_plan,
+                                    stats=dict(general.stats, snow_song=result.stats['snow_song'])))
+    return play_x_notes(_arrange(song, config)[0])
+
+
+def _arrange(song, config):
+    """The arrangement, and for 原样演奏 of a guitar tab what tab_fingering says, else None."""
+    from .engine import arrange_once, recommend, recommend_guitar, tab_fingering
+    if config.mode == 'auto':
+        return recommend(song, config), None
+    if config.mode == 'guitar':
+        return recommend_guitar(song, config), None
+    tab = None
+    # 原样演奏 keeps the strings and frets a sheet or a guitar tab chose; 还原 may arrange it anew.
+    if config.mode == 'raw':
+        tab = (song.tab, None) if song.game_song and config.game == 'snow_day' else tab_fingering(song, config)
+    fingering = (tab[0] if tab else song.fingering) if config.mode == 'raw' else None
+    result = arrange_once(song, config, fingering=fingering)
+    result.stats['tab_fingering'] = bool(tab) and song.game_song is None
+    return result, tab
 
 
 def recommend(song, config):

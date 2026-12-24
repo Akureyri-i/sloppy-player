@@ -4,20 +4,26 @@
 
 ## Playing a piece
 
-1. **Open score** (or drag a file onto the window): MIDI (.mid, .midi), MusicXML (.musicxml, .xml, .mxl) or an ml3czus-autoplayer sheet (.txt). A sheet or a [Snowday song code](#sharing-a-song) can also be pasted in with the clipboard icon at the top right. Wait until the bottom of the window says *Ready*.
-2. To hear it first, click **Listen**. The listening window has its own position; switch between *Arranged* and *Original*; Space plays and pauses.
-3. Click the play button at the bottom left or press **F1**, then switch to Roblox within 3 seconds and hold the guitar.
-4. **F2** pauses and resumes; **F3** stops and goes back to the start. Playback also pauses itself when Roblox is not in front (Settings → Keys).
+1. **Open score**, or drag a file onto the window: MIDI (.mid, .midi), MusicXML (.musicxml, .xml, .mxl) or an ml3czus-autoplayer sheet (.txt). A sheet or a [Snowday song code](#sharing-a-song) can also be pasted in with the clipboard icon at the top right. Wait until *Ready* appears under the progress bar.
+2. To hear it first, select **Listen** at the bottom right. The listening window has its own position; switch between *Arranged* and *Original*; Space plays and pauses.
+3. Select **Play** at the bottom left or press **F1**, then switch to Roblox within 3 seconds and hold the guitar.
+4. **F2** pauses and resumes; **F3** stops and goes back to the start. The player also pauses when you leave Roblox; you can turn this off in Settings, on the Keys page.
 
-The overview at the bottom of the window is also the position bar. When stopped, drag it to choose where the next performance starts. During a performance (or while paused), dragging moves there and stays paused: F2 in the game continues at once; the play button in the player counts down 3 seconds first.
+The progress bar at the bottom shows the whole piece. When stopped, drag it to choose where the next performance starts. During a performance (or while paused), dragging moves there and stays paused: F2 in the game continues at once; **Resume** in the player counts down 3 seconds first.
 
-Settings are remembered per piece. **Restore defaults** appears after you change the arrangement settings; it leaves speed and key timing alone.
+### The floating window
+
+During a performance a small window at the top of the screen shows the name of the piece, the time and the progress, with buttons to pause and stop. Roblox stays in front when you use them, so the performance goes on. Drag the window anywhere; the player remembers the place. You can turn it off in Settings, on the Appearance page.
+
+### What the player remembers
+
+For each piece: the arrangement, Simplify, the speed and the tracks. Key times and the pitch calibration hold for every piece, the calibration separately for each game. **Restore defaults** appears after you change the arrangement; it leaves the speed and the key settings alone.
 
 If Roblox runs as administrator, Windows blocks the keys the player sends to it. The player stops and tells you what to do when it finds this.
 
 ## Arrangement
 
-Desert Bus shows the arrangement panel on the right at all times. In Snowday, **Adjust** in the Arrangement card opens it.
+In Desert Bus the arrangement panel is always open on the right. In Snowday, **Adjust** on the right of the song bar opens it.
 
 | Arrangement | What it does |
 | --- | --- |
@@ -27,7 +33,7 @@ Desert Bus shows the arrangement panel on the right at all times. In Snowday, **
 
 **Simplify** thins the music. In *Faithful* and *As written* it keeps every onset and thins chords evenly across the register. In *Guitar style*, above 0 it also thins the melody in dense passages (short notes on weak beats first); about 50% is closest to human guitar arrangements.
 
-*Faithful* never guesses a melody and then deletes the accompaniment; only *Guitar style* uses melody detection. On solo piano the top note of each onset is the melody candidate, and a model decides whether there is a melody note there. You can name the melody track yourself in Settings → Arrangement.
+*Faithful* never guesses a melody and then deletes the accompaniment; only *Guitar style* uses melody detection. On solo piano the top note of each onset is the melody candidate, and a model decides whether there is a melody note there. You can choose the melody track yourself in Settings, on the Arrangement page.
 
 **Speed** goes from 0.25× to 4×. **Tracks** chooses which tracks take part; percussion is left out unless you include it in Settings.
 
@@ -35,23 +41,23 @@ The panel shows how many notes are played and how many moved by octaves, and bel
 
 ### The first analysis
 
-A piece that is not already inside the guitar's range is analysed with an optimiser, and with the analysis model if it is installed, the first time it is opened. This takes from a few seconds to a few minutes for long, dense pieces. The model loads in the background when the program starts. You can keep working meanwhile: changing speed, simplify or key timing does not interrupt the analysis, and afterwards only the key schedule is redone. Changing tracks starts a new analysis. F3 cancels it. Results are cached in `%LOCALAPPDATA%\SloppyPlayer`.
+A piece that is not already inside the guitar's range is analysed with the analysis model the first time it is opened. This usually takes one to five seconds, longer on a slow computer. The model loads in the background when the program starts. You can keep working meanwhile: changing speed, simplify or key timing does not interrupt the analysis. Changing tracks starts a new analysis. F3 cancels it. Results are kept in `%LOCALAPPDATA%\SloppyPlayer`; a new version of the program deletes those of the old one.
 
 ### The analysis model
 
-The analysis model (M2BERT, 244 MB) follows which notes belong to the same voice and finds the melody: *Faithful* keeps voices connected when it moves notes by octaves, and *Guitar style* picks the melody more reliably. It is not part of the program download. Without it every piece is still arranged, with rules instead; most pieces come out the same or nearly the same. When a piece would use it, the arrangement panel offers to install it.
-
-Install it in Settings → Arrangement: **Download**, or download `encoder.onnx` from [the model release](https://github.com/Akureyri-i/sloppy-player/releases/tag/model-1) in a browser and choose **Install from file…**. The file is checked (size and SHA-256) before it is used, and the current piece is arranged again with it. It is kept in `%LOCALAPPDATA%\SloppyPlayer\models`, also for later versions of the program; **Remove** deletes it. Downloading the model is the only thing the program does on the internet, and only when you click.
+The analysis model comes with the program: a shortened version of M2BERT and two small networks trained for this program. It follows which notes belong to the same voice and finds the melody: *Faithful* keeps voices connected when it moves notes by octaves, and *Guitar style* picks the melody reliably. It runs on your computer; the program never goes online.
 
 ## Views
 
 Desert Bus has three views; Snowday has its own (see [Snowday](#snowday)).
 
-- **Notes**: the notes around the playing position. Grey areas are outside the guitar's range; a solid outline marks where a moved note was originally, a dashed outline a note that is not played, a grey cross a muted strum (X) of the score, which Desert Bus does not play.
+Each of the six strings has a colour of its own, the same in every view. Notes that have been played fade, and notes that are sounding have a ring around them.
+
+- **Notes**: the notes around the playing position. A solid outline marks where a note was before it moved by octaves, a dashed outline a note that is not played, a cross a muted strum (X) of the score, which Desert Bus does not play. Notes outside the guitar's range are gathered in the two strips named *Outside*.
 - **Keys**: one row per string, with the fret key on each note.
 - **Keyboard**: the real keyboard, showing the selected fret key and the string keys just pressed.
 
-Ctrl + mouse wheel (on the view or the overview), or dragging the edges of the box in the overview, sets the time range from one second to the whole piece.
+Ctrl + mouse wheel (on the view or the progress bar), or dragging the edges of the box in the progress bar, sets the time range from one second to the whole piece.
 
 ## Desert Bus keys
 
@@ -62,16 +68,15 @@ Ctrl + mouse wheel (on the view or the overview), or dragging the edges of the b
 - Strings are released independently. Defaults: string key held 25 ms, no extra gap between presses on the same string or of the same note.
 - More than six notes at once are pressed in quick groups within the allowed onset delay (80 ms by default), so they may sound like a fast strum.
 
-Settings → Keys:
+In Settings, on the Keys page:
 
-- **Pitch calibration** (default 0) matches the key map to the pitches the game actually plays. It does not transpose the piece.
-- **Reduce swallowed notes (experimental)**, on by default. If a pitch is pressed again just as its previous sound ends, the game may silence it, and keep silencing that pitch until there is a pause longer than the sound. With this option the few notes that would land at that moment are moved slightly, usually by less than 50 ms; only that note moves. Analysis details show how many were moved.
-- **Play calibration** plays the six open strings so you can check the pitch in game.
-- **Respond to F1 / F2 / F3 in other windows too**: the global hotkeys. When they are off, the keys work only in the player window.
+- **Pitch calibration** (default 0) matches the key map to the pitches the game actually plays. It does not transpose the piece. **Play calibration notes…** plays the six open strings so that you can check the pitch in the game.
+- **Reduce swallowed notes** (experimental, on by default). If a pitch is pressed again just as its previous sound ends, the game may silence it, and keep silencing that pitch until there is a pause longer than the sound. With this option the few notes that would land at that moment are moved slightly, usually by less than 50 ms; only that note moves. Analysis details show how many were moved.
+- **Use F1, F2, and F3 in other windows too**: when this is off, the keys work only in the player window.
 
 ## Snowday
 
-Choose **Snowday** at the top of the window. The window turns ice blue and changes its layout: the steps along the top, the **Fretboard**, **Tab** and **Notes** views in the middle, and *Song in the game* and *Arrangement* on the right. **Adjust** in the Arrangement card opens the arrangement, Simplify, speed and tracks. The game you choose is remembered for every piece.
+Choose **Snowday** at the top of the window. The window turns deep blue and changes its layout: the song bar at the top, the **Fretboard**, **Tab** and **Notes** views in the middle, and the fingerings along the bottom. **Adjust** on the right of the song bar opens the arrangement, Simplify, speed and tracks. The game you choose is remembered for every piece.
 
 Snowday's guitar changes fingering through a *song* (歌曲): a list of steps, each with a fret for every string. **X** goes to the next step, **Z** back one, and a string key plays its string at the current step. The song the player uses has to be imported into the game first. **Play style** decides which song that is:
 
@@ -82,7 +87,7 @@ Snowday's guitar changes fingering through a *song* (歌曲): a list of steps, e
 
 ### Importing a song
 
-1. Under *Song in the game*, choose **Copy import code** (General) or **Copy song code** (Song).
+1. In the song bar, choose **Copy import code** (General) or **Copy song code** (Song).
 2. In Snowday equip the guitar, open Song (歌曲), choose Import code (导入码), paste and confirm.
 3. Select the song in the list, then choose Play (演奏). The guitar must be in Advanced mode (高级) with the default keys.
 
@@ -117,8 +122,8 @@ Keys written together are pressed together; `[X]` or `[ZZ]` means press that fir
 
 ### Views
 
-- **Steps** (along the top): a chord chart for each step in the Song style (songs that use the whole neck show the fret of each string as a number instead, the thinnest string on top), with its number in the song and, where the player goes back, the Z or X presses that lead to it; the coming frets in the General style. Click one to move the playing position there.
-- **Fretboard**: where the left hand is, the notes still sounding, what changes at the next step (dashed circles), and the Z, X, slap and mute keys. A cross appears for a moment where a note was cut short.
+- **Fingerings** (under the view): a chord chart for each step in the Song style (songs that use the whole neck show the fret of each string as a number instead, the thinnest string on top), with its number in the song and, where the player goes back, the Z or X presses that lead to it; the coming frets in the General style. Click one to move the playing position there.
+- **Fretboard**: where the left hand is, the notes still sounding, what changes at the next step (dashed circles), and the Z, X, slap and mute keys. A cross appears for a moment beside a note that was cut short.
 - **Tab**: one row per string, with the fret of each note and how long it really sounds; muted strums are crosses. A cut-short part is a dashed line above the string. The top row shows the steps.
 - **Notes**: as in Desert Bus, with each note drawn up to where it really stops.
 
@@ -138,22 +143,22 @@ For a score with a tab, use MusicXML (.mxl or .musicxml). In MuseScore choose Fi
 
 ## Listening
 
-The **Sound** menu in the listening window, and Settings → Listening, choose between:
+Choose the sound in the listening window, or in Settings on the Listening page:
 
-- **Default**: the Windows MIDI synthesizer.
+- **Default**: the MIDI sounds built into Windows.
 - **Custom**: a sound pack you choose (.sfz, .sf2 or .sf3). SF2 / SF3 banks usually contain many instruments; pick one under *Instrument* (a guitar is chosen if there is one).
 
-For custom sound packs there is a **Volume** slider and **Auto volume**. With auto volume on, the slider shows the level that matches the reference loudness; dragging the slider turns it off, ticking it again returns to the automatic level. Each pack and instrument remembers its own setting. Very loud peaks are softened.
+Custom sound packs have a **Volume** slider. With **Match the volume of the game** selected, the program sets the level; dragging the slider clears it, and selecting it again returns to the automatic level. Each pack and instrument remembers its own setting. Very loud peaks are softened.
 
 The listening window shows the music, not what the game will sound like: the game has its own samples and note lengths.
 
 ## Export
 
-**Export…** is below the arrangement panel in Desert Bus and in the Arrangement card in Snowday:
+**Export…** is below the arrangement panel in Desert Bus and at the right end of the song bar in Snowday:
 
 - **MIDI**: on the score's bars, time signatures and tempo (multiplied by the current speed), with the pitches the game will play, one track per string.
 - **MusicXML (notation + tab)**: a guitar score with standard notation over a tab staff for the game's strings; the melody in one voice and everything else in another, aligned to 32nd notes or triplets. Saved as .musicxml or compressed .mxl.
-- **ml3czus auto-play sheet**: opens a text box. **Copy all** and paste it into the ml3czus-autoplayer sheet box, or **Save as .txt**. Each step is 31 ms. The fret keys for frets 8 and 9 (`[` and `]`) cannot be written in this format because they are its chord brackets, so those notes move to another string; the box says how many. Desert Bus only.
+- **ml3czus sheet**: opens a text box. **Copy all** and paste it into the ml3czus-autoplayer sheet box, or **Save…**. Each step is 31 ms. The fret keys for frets 8 and 9 (`[` and `]`) cannot be written in this format because they are its chord brackets, so those notes move to another string; the box says how many. Desert Bus only.
 - **Snowday song code and hand sheet**: saved as one text file for others (see [Sharing a song](#sharing-a-song)). Available in the Song play style.
 
 The small timing adjustments made for the game (chords pressed in groups, delayed onsets, reduced swallowed notes) are part of playing and are not written into MIDI or MusicXML. Neither are the score's muted strums (X) and arpeggio marks.
@@ -164,8 +169,8 @@ Sheets are read as the format defines them (`Key delay`, `[...]`, `-`, `|` and s
 
 ## Other settings
 
-- **Appearance**: colours (Frost, Rice paper, Night, Amber, Neon) and language. A new language takes effect after a restart. On first start the program follows the Windows language.
-- **Arrangement**: the arrangement engine (the model-assisted joint arrangement is the default; the others are for comparison), octave shift, maximum notes per chord, melody track, the analysis model, analysis details and the analysis report.
+- **Appearance**: colours, the floating window and the language. By default the colours match the game: Desert Bus and Snowday each have their own. You can also choose Frost, Rice paper, Night, Amber or Neon for both games. A new language takes effect after a restart; on first start the program uses the Windows language.
+- **Arrangement**: the arrangement method (with the analysis model by default), octave shift, the most notes at once, melody track, percussion and the analysis details. These settings hold for the current piece only.
 
 Settings are stored in `%APPDATA%\SloppyPlayer`. To add or correct a translation, put a language file (for example `fr.json`, in the format of the files in `guitar_player/locales/`) in `%APPDATA%\SloppyPlayer\languages\`.
 

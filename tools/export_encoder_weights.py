@@ -1,12 +1,12 @@
 """Write the M2BERT encoder's inference weights as safetensors.
 
 The official model_best.ckpt also holds the optimizer state and the masked-LM
-head from pre-training (about two thirds of its 749 MB); the player only needs
-`state_dict`. The output loads into the same network with strict key checks and
+head from pre-training (about two thirds of its 749 MB); exporting and training only
+need `state_dict`. The output loads into the same network with strict key checks and
 gives the same features. model_best.ckpt is left untouched.
 
   python tools/export_encoder_weights.py [--source models/m2bert/model_best.ckpt] [--out models/m2bert/encoder.safetensors]
-Prints the output's SHA-256 (guitar_player.music_model.WEIGHTS_SHA256).
+Prints the output's SHA-256 (tools/m2bert.py, WEIGHTS_SHA256).
 """
 import argparse
 import hashlib
@@ -15,7 +15,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from guitar_player.music_model import CHECKPOINT_SHA256, MODEL_DIR  # noqa: E402
+from guitar_player.music_model import MODEL_DIR  # noqa: E402
+from tools.m2bert import CHECKPOINT_SHA256  # noqa: E402
 
 
 def main():

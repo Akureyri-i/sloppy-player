@@ -14,12 +14,7 @@ python -m venv .venv
 .venv\Scripts\python launch.py
 ```
 
-This runs the player without the model; arrangements then use the rule-based joint optimiser. For the model (the setup converts the official checkpoint to ONNX and installs PyTorch for that step; the player runs it with ONNX Runtime):
-
-```
-.venv\Scripts\python -m pip install -r requirements-model.txt
-.venv\Scripts\python tools/setup_model.py --install
-```
+The models the player runs and the built `kernel.dll` are in the repository, so nothing else is needed. After changing `guitar_player/kernel.cpp`, build it again with `tools/build_kernel.py` (Visual Studio 2022 or its free Build Tools). To export the encoder again or to train the two small models, `tools/setup_model.py --install` gets the official checkpoint and installs PyTorch.
 
 ## Tests
 
@@ -27,7 +22,7 @@ This runs the player without the model; arrangements then use the rule-based joi
 .venv\Scripts\python -m unittest discover -s tests
 ```
 
-Tests that need the model are skipped without it. GitHub runs the same tests on every pull request. None of the tests send keys to the game: playback is tested with a mock keyboard.
+Tests that need PyTorch or the official checkpoint are skipped without them. GitHub runs the same tests on every pull request. None of the tests send keys to the game: playback is tested with a mock keyboard.
 
 ## Translations
 

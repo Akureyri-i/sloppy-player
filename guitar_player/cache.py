@@ -1,10 +1,21 @@
 """Disposable caches must never turn a successful arrangement into a failure."""
 import os
 from pathlib import Path
+import shutil
 import tempfile
 
-# Analysis caches: per user, outside the program folder (which may not be writable).
-CACHE_ROOT = Path(os.environ.get('LOCALAPPDATA') or os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'SloppyPlayer'
+from . import __version__
+
+# Per user, outside the program folder (which may not be writable), a folder for each version.
+HOME = Path(os.environ.get('LOCALAPPDATA') or os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'SloppyPlayer'
+CACHE_ROOT = HOME/f'cache-{__version__}'
+
+
+def remove_old_caches():
+    """Delete what other versions kept; versions before 1.2 had these three folders."""
+    for path in [*HOME.glob('cache-*'), *(HOME/name for name in ('music_features', 'joint_plans', 'snow_songs'))]:
+        if path != CACHE_ROOT:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def save_cache(path, writer, binary=False):

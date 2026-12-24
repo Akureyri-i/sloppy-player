@@ -1,7 +1,9 @@
 """Train/validate/test a voice-successor head on authored SATB identities.
 
-Frozen actual M2BERT features; test works never select weights or temperature.
-Also trains a geometry-only head on the identical split as a diagnostic control.
+Features of the encoder the player runs (tools/m2bert.py), frozen; test works never select
+weights or temperature. Also trains a geometry-only head on the identical split as a
+diagnostic control. Writes models/m2bert/voice_edges.safetensors + .json and
+data/training/voice_training.json; tools/export_onnx.py then writes the file the player uses.
 """
 import argparse
 from copy import deepcopy
@@ -18,8 +20,11 @@ from torch.nn import functional as F
 from safetensors.torch import save_file
 
 from guitar_player.model import Note,Song
-from guitar_player.music_model import get_features,MODEL_DIR,CHECKPOINT_SHA256
-from guitar_player.voice_edges import candidate_pairs,geometric_features,build_edge_head,EDGE_VERSION
+from guitar_player.music_model import MODEL_DIR
+from guitar_player.voice_edges import candidate_pairs,geometric_features
+from tools.m2bert import CHECKPOINT_SHA256,ENCODER,EdgeHead,Encoder
+
+FEATURES=Path('.cache/voice_features')        # about 200 MB, rebuildable
 
 
 def as_song(record):
@@ -31,8 +36,9 @@ def as_song(record):
 
 def prepare(records):
     splits={name:dict(h=[],pairs=[],g=[],y=[],query=[],works=[],positive_total=0,positive_covered=0) for name in ('train','valid','test')}
+    encoder=Encoder()
     for index,record in enumerate(records):
-        s=as_song(record);encoded,h,_=get_features(s,s.notes)
+        s=as_song(record);encoded,h=encoder.features(s,s.notes)
         ns=[s.notes[int(i)] for i in encoded.ids]
         voice=[record['notes'][int(i)][3] for i in encoded.ids]
         pairs=candidate_pairs(ns);g=geometric_features(ns,pairs)
@@ -46,7 +52,7 @@ def prepare(records):
         d['query'].append(pairs[:,0]+base);d['works'].append(record['name'])
         d['positive_total']+=len(successors);d['positive_covered']+=int(y.sum())
         if (index+1)%20==0 or index+1==len(records):print('features',index+1,'/',len(records),flush=True)
-    root=Path('data/training/voice_features');root.mkdir(exist_ok=True)
+    root=FEATURES;root.mkdir(parents=True,exist_ok=True)
     for name,d in splits.items():
         np.savez_compressed(root/(name+'.npz'),**{k:np.concatenate(d[k]) for k in ('h','pairs','g','y','query')})
         (root/(name+'.json')).write_text(json.dumps({k:d[k] for k in ('works','positive_total','positive_covered')},indent=2),encoding='utf8')
@@ -75,9 +81,9 @@ def fit(use_model,epochs):
     torch.manual_seed(8721);np.random.seed(8721);torch.set_num_threads(4)
     device='cuda' if torch.cuda.is_available() else 'cpu';data={}
     for name in ('train','valid','test'):
-        with np.load(Path('data/training/voice_features')/(name+'.npz'),allow_pickle=False) as z:
+        with np.load(FEATURES/(name+'.npz')) as z:
             data[name]={k:torch.from_numpy(z[k]).to(device) for k in z.files}
-    head=build_edge_head(use_model).to(device)
+    head=EdgeHead(use_model).to(device)
     optimizer=torch.optim.AdamW(head.parameters(),lr=.0007,weight_decay=.01)
     def evaluate(name):
         d=data[name];chunks=[];head.eval()
@@ -101,17 +107,17 @@ def fit(use_model,epochs):
     valid_logits=evaluate('valid');vy=data['valid']['y'].cpu().numpy()
     temperatures=np.geomspace(.5,3.,81)
     temperature=float(min(temperatures,key=lambda t:np.mean(np.logaddexp(0,valid_logits/t)-vy*valid_logits/t)))
-    result={'edge_version':EDGE_VERSION,'training_domain':'authored Bach SATB voice successors; merged anonymous track',
-        'frozen_encoder_sha256':CHECKPOINT_SHA256 if use_model else None,'temperature':temperature,
+    result={'training_domain':'authored Bach SATB voice successors; merged anonymous track',
+        'encoder':ENCODER if use_model else None,'checkpoint_sha256':CHECKPOINT_SHA256 if use_model else None,'temperature':temperature,
         'epochs':epochs,'seed':8721,'selection':'lowest validation BCE; temperature on validation only',
         'history':history,'splits':{}}
     for name in ('train','valid','test'):
         result['splits'][name]=metrics(evaluate(name),data[name]['y'].cpu().numpy(),data[name]['query'].cpu().numpy(),temperature)
-        result['splits'][name].update(json.loads((Path('data/training/voice_features')/(name+'.json')).read_text()))
-    stem='voice_edges' if use_model else 'geometry_edges'
-    save_file({k:v.cpu().contiguous() for k,v in head.state_dict().items()},str(MODEL_DIR/(stem+'.safetensors')))
-    (MODEL_DIR/(stem+'.json')).write_text(json.dumps(result,indent=2),encoding='utf8')
-    print(stem,'TEST',result['splits']['test'],flush=True)
+        result['splits'][name].update(json.loads((FEATURES/(name+'.json')).read_text()))
+    if use_model:
+        save_file({k:v.cpu().contiguous() for k,v in head.state_dict().items()},str(MODEL_DIR/'voice_edges.safetensors'))
+        (MODEL_DIR/'voice_edges.json').write_text(json.dumps(result,indent=2),encoding='utf8')
+    print('model' if use_model else 'geometry','TEST',{k:v for k,v in result['splits']['test'].items() if k!='works'},flush=True)
     return result
 
 

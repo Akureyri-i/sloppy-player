@@ -3,9 +3,14 @@
 Structural lines are local continuity links, not labelled musical parts. Every
 note participates; only explicit extraction modes classify melody or bass.
 """
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from statistics import median
+
+import numpy as np
+
+from . import native
 from .i18n import tr
 from .jobs import checkpoint
 
@@ -110,20 +115,6 @@ def simplify_group(voices, config):
     return [ordered[i] for i in positions]
 
 
-def free_slots(at, reservations, width, deadline):
-    result = []
-    cursor = at
-    for start,end in sorted(reservations):
-        while cursor+width <= start+1e-9 and cursor <= deadline+1e-9:
-            result.append(cursor); cursor += width
-        cursor = max(cursor,end)
-        if cursor > deadline+1e-9:
-            break
-    while cursor <= deadline+1e-9:
-        result.append(cursor); cursor += width
-    return result
-
-
 # Games where a string sounds one note at a time (Snow Day): cutting a note that still rings
 # costs its weight per second it loses, up to 2 s; moving the fret position costs MOVE per fret.
 # On three library pieces MOVE .1 cut no more notes than ignoring the moves (.3 cut 33 instead
@@ -131,107 +122,34 @@ def free_slots(at, reservations, width, deadline):
 CUT, MOVE = 20., .1
 
 
-def slot_matching(voices, slots, config, pitch_due, fingering=None, ringing=None, position=0):
-    """Maximum-cardinality minimum-cost note/slot matching, with residual edges.
-
-    Multiple slots on a string are separate input opportunities, not a limit on
-    its sounding voices. Augmenting paths reserve scarce strings for high/low
-    notes and can move earlier choices instead of silently dropping a chord.
-    fingering: {note id: (string, fret)} a note must keep.
-    ringing: one note per string (Snow Day): [(rings until, weight)] by string, the note
-    a new one there would cut; position: the fret position the notes before left.
-    """
-    count = len(voices)
-    sink = 1+count+len(slots)
-    graph = [[] for _ in range(sink+1)]
-    choices = []
-
-    def edge(a,b,cost):
-        forward = [b, len(graph[b]), 1, cost]
-        backward = [a, len(graph[a]), 0, -cost]
-        graph[a].append(forward); graph[b].append(backward)
-        return forward
-
-    tuning = config.tuning
-    frets = config.game_profile.frets
-    for i,v in enumerate(voices):
-        edge(0,1+i,-1000*v.weight)
-        intended = v.note.start/config.speed
-        latest = intended+config.max_delay+1e-9
-        due = pitch_due.get(v.pitch,0)
-        fixed = (fingering or {}).get(v.note.id)
-        for j,(string,at) in enumerate(slots):
-            fret = v.pitch-tuning[string]
-            if fixed and string != fixed[0]:
-                continue
-            if not 0 <= fret < frets or at > latest:
-                continue
-            if at+1e-9 < due:
-                continue
-            cost = (at-intended)*100+fret*.002
-            if ringing is not None:
-                until, weight = ringing[string]
-                cost += CUT*weight*min(max(0., until-at), 2.)+MOVE*abs(fret-position)
-            ref = edge(1+i,1+count+j,cost)
-            choices.append((i,j,ref))
-    for j in range(len(slots)):
-        edge(1+count+j,sink,0)
-    while True:
-        distances = [float('inf')]*len(graph)
-        distances[0]=0
-        previous = [None]*len(graph)
-        queue=deque([0]); queued={0}
-        while queue:
-            a=queue.popleft();queued.remove(a)
-            here=distances[a]
-            for index,(b,_,capacity,cost) in enumerate(graph[a]):
-                if capacity and here+cost < distances[b]-1e-10:
-                    distances[b]=here+cost;previous[b]=(a,index)
-                    if b not in queued:queue.append(b);queued.add(b)
-        if previous[sink] is None:
-            break
-        b=sink
-        while b:
-            a,index=previous[b];e=graph[a][index]
-            e[2]-=1;graph[b][e[1]][2]+=1;b=a
-    return [(voices[i],slots[j]) for i,j,e in choices if not e[2]]
-
-
 def schedule(groups, config, dropped, fingering=None):
-    reservations = [[] for _ in range(6)]
-    pitch_due = {}
+    """The strikes that play these groups of voices: a string and a moment for every note, up to
+    max_delay late, each string busy for hold + gap after a press (kernel.cpp). A string takes
+    several notes one after another, so this limits the input, not how many notes sound.
+    Where not every note finds a free string the heaviest do; the others go to dropped.
+    fingering: {note id: (string, fret)} a note must keep."""
+    checkpoint()
+    voices = [v for group in groups for v in group]
+    strings, times = np.zeros(len(voices), np.int32), np.zeros(len(voices))
+    game, tuning, fixed = config.game_profile, config.tuning, fingering or {}
+    native.schedule(len(groups), native.starts(groups), native.reals([v.note.start for v in voices]), native.reals([v.note.end for v in voices]),
+                    native.ints([v.pitch for v in voices]), native.reals([v.weight for v in voices]),
+                    native.ints([fixed.get(v.note.id, (-1,))[0] for v in voices]), native.ints(tuning), game.frets, config.speed,
+                    config.hold+config.gap, config.max_delay, config.repeat_interval, game.one_note_per_string,
+                    game.sound_length or 0., CUT, MOVE, strings, times)
+    places = zip(strings.tolist(), times.tolist())
     strikes = []
-    width = config.hold+config.gap
-    tuning = config.tuning
-    game = config.game_profile
-    ringing = [(0., 0.)]*6 if game.one_note_per_string else None
-    position = 0
-    for voices in groups:
-        checkpoint()
-        at = max(v.note.start for v in voices)/config.speed
-        slots = []
-        for string in range(6):
-            reservations[string] = [(a,b) for a,b in reservations[string] if b > at+1e-9]
-            slots.extend((string,t) for t in free_slots(at,reservations[string],width,at+config.max_delay))
-        chosen = slot_matching(voices, slots, config, pitch_due, fingering, ringing, position)
-        kept = {v.note.id for v,_ in chosen}
-        for v in voices:
-            if v.note.id not in kept:dropped[v.note.id]='input_capacity'
+    for group in groups:
         packets = defaultdict(list)
-        for v,(string,t) in chosen:
-            reservations[string].append((t,t+width))
-            pitch_due[v.pitch]=t+config.repeat_interval
-            f=Fingering(v,string,v.pitch-tuning[string])
+        for v, (string, t) in zip(group, places):
+            if string < 0:
+                dropped[v.note.id] = 'input_capacity'
+                continue
+            fret = v.pitch-tuning[string]
             # Keep intended time per note accurate even in near-simultaneous groups.
-            packets[(t,v.note.start/config.speed,f.fret)].append(f)
-            if ringing is not None:
-                ringing[string] = (min(v.note.end/config.speed, t+game.sound_length), v.weight)
-        if ringing is not None and chosen:
-            v,(string,t) = max(chosen, key=lambda c: c[1][1])
-            position = v.pitch-tuning[string]
-        strikes.extend(Strike(t,intended,tuple(fs),config.hold)
-                       for (t,intended,_),fs in packets.items())
-    return sorted(strikes,key=lambda s:(s.time,s.intended,s.notes[0].voice.note.id))
+            packets[(t, v.note.start/config.speed, fret)].append(Fingering(v, string, fret))
+        strikes.extend(Strike(t, intended, tuple(fs), config.hold) for (t, intended, _), fs in packets.items())
+    return sorted(strikes, key=lambda s: (s.time, s.intended, s.notes[0].voice.note.id))
 
 
 # Re-pressing a pitch from its previous press + its sound length + 0 to + 50 ms can leave
@@ -411,10 +329,17 @@ def structural_stats(notes, lines, strikes, config):
                 rolled_groups_over_six=over_six,max_chord_spread_ms=max_spread*1000)
 
 
-def arrange_once(song, config, base=None, prepared=None, fingering=None, layouts=None):
+def voice_note(note,pitch,role):
+    return VoiceNote(note,pitch,role,{'melody':3.,'bass':2.,'bridge':1.5,'content':1.}[role])
+
+
+def arrange_once(song, config, base=None, prepared=None, fingering=None, layouts=None, pitches=None, swaps=None):
     """fingering: {note id: (string, fret)} to keep (原样演奏 of an ml3czus sheet or a tab); the
     pitch then follows the string's tuning. layouts: {offset: map_complete result} shared
-    by the candidates of one recommendation, which all fold the same notes."""
+    by the candidates of one recommendation, which all fold the same notes. pitches: {note id:
+    pitch} for notes to play otherwise than the mode would; in 吉他化 all the notes it plays.
+    swaps: a dict 吉他化 fills with what else the notes of an onset (a frozenset of ids) could
+    be: [(steps it may cost, [VoiceNote])]."""
     notes,lines,structure = prepared if prepared is not None else (None,None,None)
     if notes is None:
         notes=selected_notes(song,config);lines=continuity_lines(notes)
@@ -429,9 +354,8 @@ def arrange_once(song, config, base=None, prepared=None, fingering=None, layouts
     if config.mode in ('raw','full'):
         if config.mode=='raw':
             mapping = {n.id:n.pitch for n in notes if config.bounds[0]<=n.pitch<=config.bounds[1]}
-        elif layouts is None:
-            mapping = map_complete(notes,lines,offset,config.bounds)
         else:
+            layouts={} if layouts is None else layouts
             if offset not in layouts:layouts[offset]=map_complete(notes,lines,offset,config.bounds)
             mapping = dict(layouts[offset])
         for n in notes:
@@ -439,15 +363,20 @@ def arrange_once(song, config, base=None, prepared=None, fingering=None, layouts
                 string,fret=fingering[n.id]
                 mapping[n.id]=config.tuning[string]+fret
         if config.mode=='full' and config.arranger!='legacy':
-            from .joint import analyze_structure,cached_optimize
+            from .joint import analyze_structure,optimize
             if structure is None:structure=analyze_structure(song,notes,config.arranger)
-            mapping,optimization=cached_optimize(structure,mapping,offset,config.bounds)
+            mapping,optimization=optimize(structure,mapping,offset,config.bounds)
             joint_info={**structure.metadata,**optimization}
             if joint_info.get('fallback_reason'):
                 warnings.append(tr('warning.model_fallback',reason=joint_info['fallback_reason']))
+        if pitches is not None:mapping.update(pitches)
     else:
         from .guitarize import guitarize
-        mapping,roles,guitar_dropped,guitar_info=guitarize(song,notes,config,offset)
+        mapping,roles,guitar_dropped,guitar_info=guitarize(song,notes,config,offset,pitches,swaps)
+        if swaps is not None:
+            by_id={n.id:n for n in notes}
+            for ids,others in swaps.items():
+                swaps[ids]=[(loss/NOTE_WORTH,[voice_note(by_id[i],p,roles[i]) for i,p in chosen.items()]) for loss,chosen in others]
         dropped.update(guitar_dropped)
         melody=[n for n in notes if roles.get(n.id)=='melody']
         bass=[n for n in notes if roles.get(n.id)=='bass']
@@ -465,8 +394,7 @@ def arrange_once(song, config, base=None, prepared=None, fingering=None, layouts
             if p in unique:
                 dropped[n.id]='unison'
                 continue
-            role=roles.get(n.id,'content')
-            unique[p]=VoiceNote(n,p,role,{'melody':3.,'bass':2.,'bridge':1.5,'content':1.}[role])
+            unique[p]=voice_note(n,p,roles.get(n.id,'content'))
         voices=list(unique.values())
         # 吉他化 already thinned the texture by the 简化 setting.
         kept=voices if config.mode=='guitar' else simplify_group(voices,config)
@@ -512,32 +440,55 @@ def arrange_once(song, config, base=None, prepared=None, fingering=None, layouts
     return Arrangement(song,config,strikes,notes,mid,bid,dropped,warnings,stats)
 
 
-def forget_analysis():
-    """Drop the in-memory analysis of recent songs, made with or without the model, once
-    the model is installed or removed."""
-    from . import guitarize,joint
-    joint._structures.clear();guitarize._analysis.clear()
-
-
 def prepare(song,config):
-    """Run the speed-independent work of arranging: the voice-structure analysis
-    and the joint octave optimisation for the offsets that arrange_once and
-    recommend will use. Both are cached (in memory and on disk, cache.CACHE_ROOT),
-    so arranging afterwards with any speed, simplification or key timing only
-    reschedules the input. Does nothing when nothing would be optimised."""
+    """Run the speed-independent analysis of the score, which is kept in memory: arranging
+    afterwards with any speed, simplification or key timing reuses it. Does nothing when
+    nothing would be analysed."""
     notes=selected_notes(song,config)
     if config.mode=='guitar' and notes:
-        from .music_model import ModelUnavailable,get_features
-        try:get_features(song,notes)        # warm the feature cache 吉他化 reads
-        except ModelUnavailable:pass
+        from .guitarize import analysis
+        analysis(song,notes,config.melody_source)
         return
     if config.arranger=='legacy' or config.mode not in ('auto','full') or not notes:return
     if config.mode=='auto' and config.octave in (None,0) and all(config.bounds[0]<=n.pitch<=config.bounds[1] for n in notes):return
-    from .joint import analyze_structure,cached_optimize
-    structure=analyze_structure(song,notes,config.arranger)
-    lines=continuity_lines(notes)
-    offset=config.octave*12 if config.octave is not None else best_offset(notes,bounds=config.bounds)
-    cached_optimize(structure,map_complete(notes,lines,offset,config.bounds),offset,config.bounds)
+    from .joint import analyze_structure
+    analyze_structure(song,notes,config.arranger)
+
+
+# 曲谱模式 (snowsong): how much a layout's score may be below the best one's when its song takes
+# fewer steps and cuts fewer notes, and what a step is worth in the units of 还原's octave costs
+# (joint) and of 吉他化's note values.
+CLOSE, OCTAVE_WORTH, NOTE_WORTH = 1., 5., 1.
+
+
+def easier(best, offers, again, score=lambda stats:0.):
+    """best, or the same arrangement with some notes swapped for others where that makes its
+    song easier. offers(voices): the other notes a moment could have, [(steps it may cost,
+    [VoiceNote])]; again({note id: pitch}): the arrangement of these notes. Never plays fewer
+    notes, never scores more than CLOSE less."""
+    from .snowsong import easier_notes,planned
+    pitches=easier_notes(best,offers)
+    if pitches is None:return best
+    other=again(pitches)
+    better=(other.stats['played_notes']>=best.stats['played_notes'] and score(other.stats)>=score(best.stats)-CLOSE
+            and planned(other).effort()<planned(best).effort())
+    return other if better else best
+
+
+def octave_offers(structure, arrangement, config):
+    """For 还原: a note between the outer ones of its chord may move by octaves."""
+    from .joint import octave_costs
+    costs=octave_costs(structure,{f.voice.note.id:f.voice.pitch for s in arrangement.strikes for f in s.notes},
+                       arrangement.stats['global_octave']*12,config.bounds)
+
+    def offers(voices):
+        taken=sorted(v.pitch for v in voices);found=[]
+        for k,v in enumerate(voices):
+            here=costs[v.note.id]
+            found+=[(max(0.,here[p]-here[v.pitch])/OCTAVE_WORTH,[*voices[:k],replace(v,pitch=p),*voices[k+1:]])
+                    for p in here if taken[0]<v.pitch<taken[-1] and taken[0]<p<taken[-1] and p not in taken and abs(p-v.pitch)<=24]
+        return sorted(found,key=lambda x:x[0])[:6]
+    return offers
 
 
 def recommend_guitar(song,config):
@@ -555,14 +506,27 @@ def recommend_guitar(song,config):
     center=(12*round((MELODY_TARGET-median(notes[i].pitch for i in melody))/12) if melody
             else best_offset(notes,bounds=config.bounds))
     offsets=[config.octave*12] if config.octave is not None else sorted({max(-60,center-12),center,min(60,center+12)})
-    options={f'guitar:{o//12:+d}':arrange_once(song,config,o) for o in offsets}
+    swaps={f'guitar:{o//12:+d}':{} for o in offsets}
+    options={k:arrange_once(song,config,o,swaps=found if config.plays_song else None) for o,(k,found) in zip(offsets,swaps.items())}
     scores={k:round(candidate_score(a.stats['guitarize']),4) for k,a in options.items()}
     chosen=max(scores,key=lambda k:(scores[k],-abs(options[k].stats['global_octave'])))
     best=options[chosen]
+    if config.plays_song:
+        best=easier(best,lambda voices:swaps[chosen].get(frozenset(v.note.id for v in voices),()),
+                    lambda pitches:arrange_once(song,config,best.stats['global_octave']*12,pitches=pitches))
     best.stats['recommendation']=dict(chosen='guitar',candidate=chosen,layout_backend=best.stats['guitarize']['role_backend'],
         reason=tr('reason.guitar'),scores=scores,excluded={},
         candidates={k:a.stats['guitarize'] for k,a in options.items()})
     return best
+
+
+def layout_score(s):
+    """How well a whole-piece layout keeps the score, from its stats: higher is better."""
+    alteration=sum(abs(k)/12*v for k,v in s['shifts_semitones'].items())/max(1,s['played_notes'])
+    return round(s['retention']*100+s['onset_retention']*15+s['mean_source_retention']*15
+                 -min(20,s['continuity_interval_error']*1.5)
+                 -s['register_inversion_rate']*12-s['register_crowding_rate']*5
+                 -s['mean_delay_ms']*.08-s['p95_delay_ms']*.03-alteration*.3,4)
 
 
 def recommend(song,config):
@@ -581,37 +545,38 @@ def recommend(song,config):
         from .joint import analyze_structure
         structure=analyze_structure(song,notes,config.arranger)
     prepared=(notes,continuity_lines(notes),structure)
-    center=best_offset(notes,bounds=config.bounds)
-    offsets=[config.octave*12] if config.octave is not None else (
-        [center] if config.arranger!='legacy' else sorted({center,max(-60,center-12),min(60,center+12)}))
-    options={};layouts={}
-    if config.octave in (None,0):
-        options['raw']=arrange_once(song,replace(config,mode='raw'),prepared=prepared)
-    for offset in offsets:
-        checkpoint()
-        options[f'full:{offset//12:+d}']=arrange_once(song,replace(config,mode='full'),offset,prepared,layouts=layouts)
-    # A learned proposal must compete with the existing complete arrangements.
-    # Keep their original offset search: the learned optimizer's best local
-    # window solution need not beat the previous whole-piece layout.
-    if config.arranger!='legacy':
-        legacy_offsets=[config.octave*12] if config.octave is not None else sorted({center,max(-60,center-12),min(60,center+12)})
-        for offset in legacy_offsets:
-            checkpoint(tr('progress.compare'))
-            options[f'baseline:{offset//12:+d}']=arrange_once(song,replace(config,mode='full',arranger='legacy'),offset,prepared,layouts=layouts)
-    scores={}
-    for key,a in options.items():
-        s=a.stats
-        alteration=sum(abs(k)/12*v for k,v in s['shifts_semitones'].items())/max(1,s['played_notes'])
-        scores[key]=round(s['retention']*100+s['onset_retention']*15+s['mean_source_retention']*15
-                         -min(20,s['continuity_interval_error']*1.5)
-                         -s['register_inversion_rate']*12-s['register_crowding_rate']*5
-                         -s['mean_delay_ms']*.08-s['p95_delay_ms']*.03-alteration*.3,4)
+    center=config.octave*12 if config.octave is not None else best_offset(notes,bounds=config.bounds)
+    full,plain=replace(config,mode='full'),replace(config,mode='full',arranger='legacy')
+    layouts={};tries={}                 # candidate: (config, offset)
+    if config.octave in (None,0):tries['raw']=(replace(config,mode='raw'),center)
+    # The learned proposal must compete with the plain whole-piece layouts: the optimizer's best
+    # window solution need not beat them.
+    if config.arranger!='legacy':tries[f'full:{center//12:+d}']=(full,center)
+    for offset in [center] if config.octave is not None else sorted({center,max(-60,center-12),min(60,center+12)}):
+        tries[f"{'full' if config.arranger=='legacy' else 'baseline'}:{offset//12:+d}"]=(plain,offset)
+    def attempt(key,pitches=None):
+        checkpoint(tr('progress.compare'))
+        settings,offset=tries[key]
+        return arrange_once(song,settings,offset,prepared,layouts=layouts,pitches=pitches)
+    options={key:attempt(key) for key in tries}
+    scores={key:layout_score(a.stats) for key,a in options.items()}
     # Do not trade a significant fraction of original notes for an attractive
     # interval score. This compares original content, never inferred melody.
     best_coverage=max(a.stats['retention'] for a in options.values())
     eligible=[k for k,a in options.items() if a.stats['retention']>=best_coverage-.005]
     chosen=max(eligible,key=lambda k:(scores[k],k=='raw',-abs(options[k].stats['global_octave'])))
+    if config.plays_song:
+        from .snowsong import planned
+        # Only layouts at the same octave: a whole piece an octave away sounds less like the score,
+        # which the layout's score hardly shows, and that is not worth a few steps.
+        octave=options[chosen].stats['global_octave']
+        close=[k for k in eligible if scores[k]>=scores[chosen]-CLOSE and options[k].stats['global_octave']==octave]
+        most=max(options[k].stats['played_notes'] for k in close)
+        with ThreadPoolExecutor() as pool:songs=dict(zip(close,pool.map(planned,(options[k] for k in close))))      # at once: the kernel runs without the GIL
+        chosen=min(close,key=lambda k:(songs[k].effort(most-options[k].stats['played_notes']),-scores[k]))
     best=options[chosen]
+    if config.plays_song and structure is not None:
+        best=easier(best,octave_offers(structure,best,config),lambda pitches:attempt(chosen,pitches),layout_score)
     if structure is not None:
         best.stats['analysis']=structure.metadata
         warning=tr('warning.model_fallback',reason=structure.metadata.get('fallback_reason'))

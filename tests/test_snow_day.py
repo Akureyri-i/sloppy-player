@@ -12,12 +12,14 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
 
 from guitar_player import snowsong
 from guitar_player.arrange import arrange
+from guitar_player.engine import CLOSE, arrange_once, layout_score, recommend
 from guitar_player.export import reference_events, snow_day_import_code
 from guitar_player.model import SNOW_DAY, Config
 from guitar_player.playback import KeyboardDriver, Player
@@ -71,6 +73,11 @@ def wide_piece(count=48, spacing=.06):
     notes += [note(1+i, 45+(i*11) % 41, .02+i*spacing, spacing) for i in range(count)]
     notes += [note(100+i, 52+(i*5) % 20, .02+i*spacing, spacing) for i in range(0, count, 3)]
     return song(notes)
+
+
+def beyond_piece():
+    """Reaches past both ends of the guitar, so layouts at several octaves compete."""
+    return song([replace(n, pitch=n.pitch+(7 if n.pitch > 60 else -7)) for n in wide_piece().notes])
 
 
 def sent_notes(arrangement):
@@ -405,9 +412,59 @@ class SongModeTests(unittest.TestCase):
 
     def test_a_planned_arrangement_is_read_back(self):
         a, plan = self.plan(strummed_piece())
-        with patch.object(snowsong, '_search', side_effect=AssertionError('searched again')):
+        with patch.object(snowsong, 'plan_steps', side_effect=AssertionError('searched again')):
             again = snowsong.plan(a)
         self.assertEqual(snowsong.song_code(a, plan, 'x'), snowsong.song_code(a, again, 'x'))
+
+    def test_other_notes_are_taken_where_they_save_steps(self):
+        # Six strings struck open, then the same with the top string at fret 1, again and again.
+        chord = (40, 45, 50, 55, 59)
+        a = arrange(song([note(i*6+j, p, i*.5) for i in range(8) for j, p in enumerate((*chord, 64+i % 2))]), Config(game='snow_day', mode='raw'))
+
+        def offers(loss):
+            return lambda voices: [(loss, [replace(v, pitch=64) if v.pitch == 65 else v for v in voices])] if any(v.pitch == 65 for v in voices) else []
+        pitches = snowsong.easier_notes(a, offers(.5))
+        self.assertEqual(sorted(pitches), list(range(48)))
+        self.assertNotIn(65, pitches.values())
+        self.assertIsNone(snowsong.easier_notes(a, offers(30.)))             # two steps are not worth that much
+        self.assertIsNone(snowsong.easier_notes(a, lambda voices: []))
+
+    def test_the_song_decides_between_close_layouts(self):
+        """Never much less of the score, never a harder song than the plain choice, missing notes counted."""
+        config = Config(game='snow_day', arranger='joint')
+        piece = beyond_piece()
+        plain, with_song = arrange(piece, config), arrange(piece, replace(config, snow_song=True))
+        self.assertGreater(len(plain.stats['recommendation']['scores']), 2)
+        missing = max(0, plain.stats['played_notes']-with_song.stats['played_notes'])
+        self.assertLessEqual(with_song.song_plan.effort(missing), snowsong.plan(plain).effort())
+        self.assertGreaterEqual(layout_score(with_song.stats), layout_score(plain.stats)-2*CLOSE)
+        self.assertEqual(with_song.stats['global_octave'], plain.stats['global_octave'])
+
+    def test_fewer_steps_never_move_the_whole_piece_an_octave(self):
+        piece, config = beyond_piece(), Config(game='snow_day', arranger='joint', snow_song=True)
+        octave = recommend(piece, replace(config, snow_song=False)).stats['global_octave']
+        seen = []
+
+        def planned(a):             # songs at another octave look easier
+            seen.append(a.stats['global_octave'])
+            return SimpleNamespace(effort=lambda missing=0: -abs(a.stats['global_octave']-octave))
+        with patch.object(snowsong, 'planned', planned), patch('guitar_player.engine.CLOSE', 1000.), patch('guitar_player.engine.easier', lambda best, *_: best):
+            chosen = recommend(piece, config)
+        compared = chosen.stats['recommendation']
+        self.assertTrue(any(k.startswith('baseline:') and int(k.split(':')[1]) != octave for k in compared['scores'].keys()-compared['excluded'].keys()))
+        self.assertEqual((set(seen), chosen.stats['global_octave']), ({octave}, octave))
+
+    def test_guitar_style_offers_as_many_other_notes_with_the_same_melody(self):
+        piece, found = wide_piece(), {}
+        a = arrange_once(piece, Config(game='snow_day', snow_song=True, mode='guitar', melody_source=piece.sources[0].id), 0, swaps=found)
+        played = {f.voice.note.id: f.voice for s in a.strikes for f in s.notes}
+        self.assertTrue(any(found.values()))
+        for ids, others in found.items():
+            melody = {(i, played[i].pitch) for i in ids if i in played and played[i].role == 'melody'}
+            for loss, voices in others:
+                self.assertGreaterEqual(loss, 0)
+                self.assertEqual(len(voices), len(ids))
+                self.assertLessEqual(melody, {(v.note.id, v.pitch) for v in voices})
 
     def test_fingering_names(self):
         tuning = SNOW_DAY.tuning

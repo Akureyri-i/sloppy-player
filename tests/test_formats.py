@@ -6,6 +6,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+import mido
+
 from guitar_player.ahk_sheet import STEP, read_sheet, write_sheet
 from guitar_player.arrange import arrange
 from guitar_player.export import export
@@ -171,6 +173,30 @@ class MidiExportTests(unittest.TestCase):
         self.assertEqual(back.tempos, ((0, 400000),))
         self.assertEqual(sorted((n.tick, n.pitch) for n in back.notes), [(0, 60), (0, 64), (1680, 67)])
         self.assertEqual(len(back.sources), 3)                   # one track per string used
+
+
+class TrackNameTests(unittest.TestCase):
+    def test_midi_names_whatever_their_encoding(self):
+        names = [('utf-8', ('旋律', '旅', 'ピアノ', 'Фортепиано', 'Canção')),       # 旅 ends in a byte that Latin-1 takes for a space
+                 ('gbk', ('旋律', '小号by克林顿的猫')),
+                 ('latin1', ('Flöte', 'Canção', 'Guitare électrique', 'Piano'))]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'names.mid'
+            for encoding, written in names:
+                tracks = [mido.MidiTrack([mido.MetaMessage('track_name', name=name), mido.Message('note_on', note=60, velocity=90),
+                                          mido.Message('note_off', note=60, time=480)]) for name in written]
+                mido.MidiFile(tracks=tracks, charset=encoding).save(path)
+                with self.subTest(encoding=encoding):
+                    self.assertEqual(tuple(s.name for s in read_midi(path).sources), written)
+
+    def test_musicxml_names_stay_as_they_are(self):
+        part = ('<part id="{0}"><measure number="1"><attributes><divisions>1</divisions></attributes><note><pitch><step>C</step>'
+                '<octave>4</octave></pitch><duration>4</duration></note></measure></part>')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'names.musicxml'
+            path.write_text('<score-partwise><part-list><score-part id="P1"><part-name>旋律</part-name></score-part><score-part id="P2">'
+                            '<part-name>Canção</part-name></score-part></part-list>'+part.format('P1')+part.format('P2')+'</score-partwise>', encoding='utf-8')
+            self.assertEqual([s.name for s in read_song(path).sources], ['旋律', 'Canção'])
 
 
 if __name__ == '__main__':

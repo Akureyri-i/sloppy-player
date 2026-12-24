@@ -1,4 +1,4 @@
-"""Small widget helpers shared by the main, listening and settings windows."""
+"""Small widget helpers shared by the windows."""
 from __future__ import annotations
 
 import time
@@ -6,35 +6,41 @@ import time
 from PySide6.QtCore import QCoreApplication, QEventLoop, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath, QPen,
                            QPixmap)
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLabel, QListView, QPushButton, QSizePolicy, QSlider
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFrame, QLabel, QListView, QPushButton, QSizePolicy, QSlider,
+                               QSpinBox)
 
-from .theme import font_families
+from .theme import font_families, mix
 from .winstyle import round_corners
 
 ICON_FONTS = ('Segoe Fluent Icons', 'Segoe MDL2 Assets')
-GLYPHS = {'play': '', 'pause': '', 'stop': '', 'listen': '',
-          'open': '', 'settings': '', 'export': '', 'restart': '',
-          'copy': '', 'paste': '',
-          'download': '\ue896', 'delete': '\ue74d',
-          'play_solid': '\uf5b0', 'pause_solid': '\uf8ae', 'stop_solid': '\ue73b'}
+GLYPHS = {'play': '\uf5b0', 'pause': '\uf8ae', 'stop': '\ue73b', 'listen': '\ue767', 'open': '\ue838',
+          'settings': '\ue713', 'export': '\ue896', 'restart': '\ue72c', 'copy': '\ue8c8', 'paste': '\ue77f',
+          'minimise': '\ue921', 'maximise': '\ue922', 'restore': '\ue923',
+          'close': '\ue8bb'}
 
 
-def glyph_icon(name, colour, size=16):
-    """Icon-font glyph rendered at device resolution, so it stays sharp at 150 %."""
+def icon_font(size):
+    f = QFont(list(ICON_FONTS))
+    f.setPixelSize(size)
+    return f
+
+
+def glyph_icon(name, colour, size=16, off=None):
+    """Icon-font glyph rendered at device resolution, so it stays sharp at 150 %;
+    off: its colour on a disabled button."""
     icon = QIcon()
-    for ratio in (1, 1.25, 1.5, 2):
-        pixmap = QPixmap(int(size*ratio), int(size*ratio))
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(Qt.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.TextAntialiasing)
-        f = QFont(list(ICON_FONTS))
-        f.setPixelSize(size-2)
-        painter.setFont(f)
-        painter.setPen(QColor(colour))
-        painter.drawText(QRect(0, 0, size, size), Qt.AlignCenter, GLYPHS[name])
-        painter.end()
-        icon.addPixmap(pixmap)
+    for mode, ink in ((QIcon.Normal, colour), (QIcon.Disabled, off or colour)):
+        for ratio in (1, 1.25, 1.5, 2):
+            pixmap = QPixmap(int(size*ratio), int(size*ratio))
+            pixmap.setDevicePixelRatio(ratio)
+            pixmap.fill(Qt.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.TextAntialiasing)
+            painter.setFont(icon_font(size-1))
+            painter.setPen(QColor(ink))
+            painter.drawText(QRect(0, 0, size, size), Qt.AlignCenter, GLYPHS[name])
+            painter.end()
+            icon.addPixmap(pixmap, mode)
     return icon
 
 
@@ -45,7 +51,14 @@ def label(text='', role=None):
     return widget
 
 
-def tabular_font(size=10):
+def rule():
+    """A hairline between two groups."""
+    line = QFrame(objectName='Rule')
+    line.setFixedHeight(1)
+    return line
+
+
+def tabular_font(size=9):
     f = QFont(font_families())
     f.setPointSizeF(size)
     f.setFeature(QFont.Tag('tnum'), 1)
@@ -53,7 +66,7 @@ def tabular_font(size=10):
 
 
 class LinkLabel(QLabel):
-    """Text in the accent colour that acts as a link; wraps, unlike a button."""
+    """Underlined text that acts as a link; wraps, unlike a button. Tab reaches it."""
     clicked = Signal()
 
     def __init__(self, text=''):
@@ -61,34 +74,64 @@ class LinkLabel(QLabel):
         self.setProperty('role', 'link')
         self.setWordWrap(True)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.clicked.emit()
 
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.clicked.emit()
+        else:
+            super().keyPressEvent(event)
+
+
+def plain_start(window):
+    """The window itself has the focus until Tab is pressed (or its bare ground clicked), so
+    that no control opens with the focus ring. Buttons take the focus by Tab alone."""
+    window.setFocusPolicy(Qt.ClickFocus)
+    window.setFocus()
+
 
 class IconButton(QPushButton):
-    """Push button whose icon follows the palette (white on the primary button)."""
+    """Push button whose icon follows the palette. kind: 'primary' (the accent), 'key' (its
+    text and icon in the accent), 'icon' (icon only: name says what it does)."""
 
-    def __init__(self, text, kind=None, icon=None):
-        super().__init__(' '+text if icon else text)
+    def __init__(self, text='', kind=None, icon=None, name=''):
+        super().__init__()
+        self.icon_name = icon
+        self.set_text(text)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
         if kind:
             self.setProperty('kind', kind)
-        self.icon_name = icon
+        if name:
+            self.setToolTip(name)
+            self.setAccessibleName(name)
         self.setIconSize(QSize(16, 16))
+
+    def set_text(self, text):
+        self.setText(' '+text if self.icon_name and text else text)
 
     def set_icon(self, name):
         self.icon_name = name
 
+    def set_kind(self, kind):
+        self.setProperty('kind', kind)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
     def set_palette(self, p):
+        kind = self.property('kind')
         if self.icon_name:
-            colour = p.on_accent if self.property('kind') == 'primary' else p.text
-            self.setIcon(glyph_icon(self.icon_name, colour))
+            colour = p.on_accent if kind == 'primary' else p.text
+            self.setIcon(glyph_icon(self.icon_name, colour, off=mix(p.text2, p.chrome, .45)))
 
 
 class ComboBox(QComboBox):
-    """Style sheets hide Fusion's arrow; draw a chevron in the palette colour."""
+    """Style sheets hide Fusion's arrow; draw a chevron in the palette colour. The wheel is
+    left to the page around it."""
 
     def __init__(self, palette, items=()):
         super().__init__()
@@ -101,6 +144,9 @@ class ComboBox(QComboBox):
     def set_palette(self, p):
         self.p = p
         self.update()
+
+    def wheelEvent(self, event):
+        event.ignore()
 
     def showPopup(self):
         super().showPopup()
@@ -136,10 +182,11 @@ def copy_text(text):
 
 class Slider(QSlider):
     """Horizontal slider that leaves the wheel to the panel it scrolls with: scrolling past
-    it must not change the setting."""
+    it must not change the setting. centred: the groove is not filled up to the handle."""
 
-    def __init__(self):
+    def __init__(self, centred=False):
         super().__init__(Qt.Horizontal)
+        self.setProperty('centred', centred)
 
     def wheelEvent(self, event):
         event.ignore()
@@ -152,20 +199,25 @@ class ValueBox(QDoubleSpinBox):
         event.ignore()
 
 
-class ElidedLabel(QLabel):
-    """One line; cut once at the end with an ellipsis, full text in the tooltip."""
+class NumberBox(QSpinBox):
+    def wheelEvent(self, event):
+        event.ignore()
 
-    def __init__(self, text='', role=None):
+
+class ElidedLabel(QLabel):
+    """One line, cut with an ellipsis where it ends; the full text is then the tooltip. keep:
+    what follows the last such separator is never cut."""
+
+    def __init__(self, text='', role=None, keep=None):
         super().__init__()
         if role:
             self.setProperty('role', role)
-        self.full = ''
+        self.full, self.keep = '', keep
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.set_full_text(text)
 
     def set_full_text(self, text):
         self.full = text
-        self.setToolTip(text)
         self._elide()
 
     def resizeEvent(self, event):
@@ -173,4 +225,11 @@ class ElidedLabel(QLabel):
         super().resizeEvent(event)
 
     def _elide(self):
-        self.setText(QFontMetrics(self.font()).elidedText(self.full, Qt.ElideRight, max(20, self.width())))
+        self.ensurePolished()
+        metrics, text, tail = QFontMetrics(self.font()), self.full, ''
+        if self.keep and self.keep in text:
+            text, tail = text.rsplit(self.keep, 1)
+            tail = self.keep+tail
+        shown = metrics.elidedText(text, Qt.ElideRight, max(20, self.width()-metrics.horizontalAdvance(tail)))+tail
+        self.setText(shown)
+        self.setToolTip(self.full if shown != self.full else '')

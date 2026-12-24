@@ -6,3 +6,4 @@
 *.pkl binary
 *.safetensors binary
 *.onnx binary
+*.dll binary

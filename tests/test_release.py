@@ -11,9 +11,10 @@ from unittest.mock import patch
 
 import numpy as np
 
+from guitar_player import music_model as reading_model
 from guitar_player.cache import save_cache
 from guitar_player.jobs import Cancelled, LatestWorker, checkpoint, task_context
-from guitar_player.joint import analyze_structure, cached_optimize
+from guitar_player.joint import analyze_structure
 from guitar_player.midi import MeterMap
 from guitar_player.model import Config
 from guitar_player.prefs import Preferences
@@ -23,10 +24,10 @@ from tools.setup_model import download
 
 class WorkerTests(unittest.TestCase):
     def test_cancel_before_cold_model_load(self):
-        from guitar_player.music_model import M2BertFeatures
+        from guitar_player.music_model import encoder
         cancel=threading.Event();cancel.set()
         with task_context(cancel,lambda _:None):
-            with self.assertRaises(Cancelled):M2BertFeatures()
+            with self.assertRaises(Cancelled):encoder()
 
     def test_superseded_jobs_stop_and_only_latest_pending_job_runs(self):
         messages=queue.Queue();worker=LatestWorker(messages)
@@ -58,7 +59,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_cancellation_does_not_trigger_model_fallback(self):
         s=song([note(0,60)])
-        with patch('guitar_player.joint.get_features',side_effect=Cancelled),patch('guitar_player.joint.candidate_pairs') as fallback:
+        with patch('guitar_player.joint.read_score',side_effect=Cancelled),patch('guitar_player.joint.candidate_pairs') as fallback:
             with self.assertRaises(Cancelled):analyze_structure(s,s.notes)
             fallback.assert_not_called()
 
@@ -78,43 +79,39 @@ class FailureTests(unittest.TestCase):
             self.assertEqual(path.read_text(),'old')
             self.assertEqual(list(Path(directory).iterdir()),[path])
 
-    def test_readonly_feature_cache_still_returns_model_features(self):
-        import guitar_player.music_model as music
-        from types import SimpleNamespace
-        s=song([note(0,60),note(1,62,.2)])
-        features=np.ones((2,768),np.float32)
-        backend=SimpleNamespace(device='cpu',extract=lambda _:features)
-        with tempfile.TemporaryDirectory() as directory,patch.object(music,'CACHE_DIR',Path(directory)),patch.object(music,'_backend',backend):
-            with patch('guitar_player.cache.os.replace',side_effect=PermissionError):
-                _,actual,metadata=music.get_features(s,s.notes)
-            np.testing.assert_array_equal(actual,features)
-            self.assertEqual(metadata['backend'],'m2bert')
-            self.assertEqual(list(Path(directory).iterdir()),[])
+    def read(self,directory,**patches):
+        """read_score with a model that finds one link and calls every note a melody; counts how often it runs."""
+        from guitar_player import reading
+        s=song([note(0,60),note(1,62,.2)]);runs=[]
+        def features(song,notes):
+            runs.append(1);return reading_model.encode_notes(song,notes),np.zeros((2,768),np.float32)
+        with patch.object(reading,'CACHE_ROOT',Path(directory)),patch.object(reading,'features',features),\
+                patch.object(reading,'model_digest',lambda:'model'),\
+                patch.object(reading,'predict_edges',lambda notes,h:(np.array([[0,1]]),np.array([.5],np.float32))),\
+                patch.object(reading,'predict_roles',lambda notes,h:np.eye(3,dtype=np.float32)[[0,0]]):
+            return reading.read_score(s,s.notes),len(runs)
 
-    def test_broken_compressed_feature_cache_is_rebuilt(self):
-        import guitar_player.music_model as music
-        from types import SimpleNamespace
-        s=song([note(0,60)])
-        backend=SimpleNamespace(device='cpu',extract=lambda _:np.ones((1,768),np.float32))
-        with tempfile.TemporaryDirectory() as directory,patch.object(music,'CACHE_DIR',Path(directory)),patch.object(music,'_backend',backend):
-            music.get_features(s,s.notes)
-            path=next(Path(directory).glob('*.npz'));path.write_bytes(b'PK\x03\x04truncated')
-            self.assertFalse(music.get_features(s,s.notes)[2]['cache_hit'])
-            self.assertTrue(music.get_features(s,s.notes)[2]['cache_hit'])
+    def test_readonly_cache_still_gives_the_models_answer(self):
+        with tempfile.TemporaryDirectory() as directory,patch('guitar_player.cache.os.replace',side_effect=PermissionError):
+            reading,_=self.read(directory)
+            self.assertEqual(reading.ids.tolist(),[0,1]);self.assertEqual(reading.links.tolist(),[.5])
+            self.assertEqual([p for p in Path(directory).rglob('*') if p.is_file()],[])
 
-    def test_layout_survives_cache_write_failure(self):
-        s=song([note(901,35),note(902,89,.25)])
-        structure=analyze_structure(s,s.notes,'joint')
-        expected={901:47,902:77}
-        with patch('guitar_player.joint.Path.exists',return_value=False),patch('guitar_player.joint.optimize',return_value=(expected,{})),patch('guitar_player.cache.os.replace',side_effect=PermissionError):
-            self.assertEqual(cached_optimize(structure,expected,0,(41,84))[0],expected)
+    def test_broken_cache_is_rebuilt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first,runs=self.read(directory);self.assertEqual(runs,1)
+            again,runs=self.read(directory);self.assertEqual(runs,0)
+            for name,value in vars(first).items():np.testing.assert_array_equal(value,getattr(again,name))
+            path=next(Path(directory).rglob('*.npz'));path.write_bytes(b'PK\x03\x04truncated')
+            self.assertEqual(self.read(directory)[1],1);self.assertEqual(self.read(directory)[1],0)
 
-    def test_invalid_metadata_falls_back_without_losing_notes(self):
-        s=song([note(0,60)])
-        with patch('guitar_player.joint.get_features',side_effect=KeyError('metadata')):
-            structure=analyze_structure(s,s.notes)
-        self.assertFalse(structure.metadata['model_used'])
-        self.assertEqual(structure.notes,s.notes)
+    def test_other_versions_caches_are_deleted_and_nothing_else(self):
+        from guitar_player import cache
+        with tempfile.TemporaryDirectory() as directory:
+            home=Path(directory);current=home/'cache-9.9'
+            for name in ('cache-9.9','cache-9.8','music_features','joint_plans','snow_songs','other'):(home/name).mkdir();(home/name/'x').write_text('x')
+            with patch.object(cache,'HOME',home),patch.object(cache,'CACHE_ROOT',current):cache.remove_old_caches()
+            self.assertEqual(sorted(p.name for p in home.iterdir()),['cache-9.9','other'])
 
     def test_invalid_meter_rejected_early(self):
         with self.assertRaisesRegex(ValueError,'拍号'):MeterMap([(0,0,4)],480)

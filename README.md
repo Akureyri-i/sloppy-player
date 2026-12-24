@@ -21,27 +21,21 @@ Arranged for the guitar's six strings, played with millisecond timing.
 </div>
 
 > [!NOTE]
-> **Sloppy Player is a vibe-coded project.** All of its code was written by AI models, GPT 6 Astra and Claude Opus 5.5. Akureyri directed the work and made the decisions, but did not write the code.
+> **Sloppy Player is a vibe-coded project.** All of its code was written by AI models: GPT 6 Astra, Claude Opus 5.5 and Claude Opus 5.6. Akureyri directed the work and made the decisions, but did not write the code.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
-  <img src="assets/hero-light.png" alt="Sloppy Player main window: notes view with the arranged score">
-</picture>
+<img src="assets/hero.png" alt="Sloppy Player main window: the notes view and arrangement panel of Desert Bus">
 
 ## Made for Desert Bus and Snowday
 
-Sloppy Player is built for the guitars in two Roblox experiences: [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) and [Snowday](https://www.roblox.com/games/117061191865242) (雪天). Switch games at the top of the window; each game has an interface of its own. Key layouts, note lengths and timing limits were designed and measured for these two games only. Other Roblox guitar games may use a different layout and are not supported or tested.
+Sloppy Player is built for the guitars in two Roblox experiences: [Desert Bus](https://www.roblox.com/games/14662419251/Desert-Bus) and [Snowday](https://www.roblox.com/games/117061191865242) (雪天). Switch games at the top of the window; each game has an interface and colours of its own. Key layouts, note lengths and timing limits were designed and measured for these two games only. Other Roblox guitar games may use a different layout and are not supported or tested.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/snowday-dark.png">
-  <img src="assets/snowday-light.png" alt="The Snowday interface: the steps of the song, the fretboard and the song in the game">
-</picture>
+<img src="assets/snowday.png" alt="The Snowday interface: the song bar, the fretboard and the fingerings">
 
 ## Highlights
 
-**Piano scores become playable.** A piano piece spans seven octaves; the guitar in Roblox has three and a half. Sloppy Player does not throw away what does not fit. A local music model (M2BERT) reads the score and scores which notes belong to the same voice, and an optimiser (OR-Tools CP-SAT) moves notes by octaves so that every voice stays connected and phrases keep their shape. In *Maple Leaf Rag*, 2,567 of its 2,568 notes are played, 393 of them moved by an octave. On Bach chorales the voice model finds the next note of a voice 96.1% of the time.
+**Piano scores become playable.** A piano piece spans seven octaves; the guitar in Roblox has three and a half. Sloppy Player does not throw away what does not fit. A local music model (M2BERT) reads the score and scores which notes belong to the same voice, and an optimiser moves notes by octaves so that every voice stays connected and phrases keep their shape. In *Maple Leaf Rag*, 2,567 of its 2,568 notes are played, 384 of them moved by an octave or more. On Bach chorales the voice model finds the next note of a voice 97.3% of the time.
 
-**A guitar arrangement when you want one.** *Guitar style* keeps a solo-guitar skeleton: the melody, the bass, the root and third of each chord. Its density and register follow statistics from 403 human guitar arrangements; its melody line found 96.7% of the sung notes in 96 piano scores with lyrics.
+**A guitar arrangement when you want one.** *Guitar style* keeps a solo-guitar skeleton: the melody, the bass, the root and third of each chord. Its density and register follow statistics from 403 human guitar arrangements; its melody line found 98.1% of the sung notes in 96 piano scores with lyrics.
 
 **Guitar tabs as they are written.** Open a MusicXML file with a tab: in Snowday the player uses its strings and frets, plays muted strums (X) on the slap key and rolls the chords marked as arpeggios. A guitar written as both notation and tab is read once.
 
@@ -51,13 +45,10 @@ Sloppy Player is built for the guitars in two Roblox experiences: [Desert Bus](h
 
 **Built around how the game behaves.** Every note sends its fret key and its string key. Strings are released independently, so other notes keep ringing. The length of each of the game's 44 pitches was measured, and notes that would land where the game swallows a repeated pitch are moved by a few milliseconds.
 
-**Everything runs on your computer.** The model runs on the CPU; no GPU, no account, no telemetry. It is an optional 244 MB download in Settings, the only thing the program ever downloads, and only when you click. A typical piece is analysed in 10 to 20 seconds the first time and instantly after that.
+**Everything runs on your computer.** The model comes with the program and runs on the CPU; no GPU, no account, no telemetry, and the program never goes online. A typical piece is arranged in a few seconds.
 
 <div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/keyboard-dark.gif">
-  <img src="assets/keyboard-light.gif" alt="Keyboard view during playback: fret and string keys light up as they are pressed" width="720">
-</picture>
+<img src="assets/keyboard.gif" alt="Keyboard view during playback: fret and string keys light up as they are pressed" width="720">
 </div>
 
 <div align="center">
@@ -74,7 +65,7 @@ Sloppy Player is built for the guitars in two Roblox experiences: [Desert Bus](h
 </td>
 <td width="50%" valign="top">
 <img src="assets/listen.png" alt="Listening window">
-<p><b>Listen first.</b> Play the arrangement or the original from any point, with the Windows MIDI synthesizer or your own SFZ, SF2 or SF3 sound pack.</p>
+<p><b>Listen first.</b> Play the arrangement or the original from any point, with the MIDI sounds built into Windows or your own SFZ, SF2 or SF3 sound pack.</p>
 </td>
 </tr>
 <tr>
@@ -89,19 +80,20 @@ Sloppy Player is built for the guitars in two Roblox experiences: [Desert Bus](h
 </tr>
 </table>
 
-<img src="assets/themes.png" alt="Five colour schemes">
+**Stay in the game while it plays.** A floating window over the game shows the piece, the time and the progress, with buttons to pause and stop. Drag it wherever it is out of the way.
 
-Five colour schemes (Frost, Rice paper, Night, Amber, Neon) and seven languages: English, Español, Português (Brasil), Русский, Bahasa Indonesia, 简体中文, 繁體中文.
+<img src="assets/themes.png" alt="Seven colour schemes">
+
+By default the colours match the game: Desert Bus and Snowday each have their own. You can also choose Frost, Rice paper, Night, Amber or Neon. The interface comes in seven languages: English, Español, Português (Brasil), Русский, Bahasa Indonesia, 简体中文, 繁體中文.
 
 ## Quick start
 
 1. Download `SloppyPlayer-1.2.0-win64.zip` from [Releases](https://github.com/Akureyri-i/sloppy-player/releases/latest) and unzip it anywhere.
 2. Run `SloppyPlayer.exe` and open a score (or drag it onto the window).
-3. Optional: in **Settings → Arrangement**, click **Download** to install the analysis model (244 MB). Arranging works without it; with it, voices and melodies are followed more closely.
-4. Click **Listen** to hear the arrangement.
-5. Press **F1**, switch to the game within 3 seconds and hold the guitar. **F2** pauses, **F3** stops.
+3. Select **Listen** to hear the arrangement.
+4. Press **F1**, switch to the game within 3 seconds and hold the guitar. **F2** pauses, **F3** stops.
 
-For Snowday, choose it at the top of the window, then follow the steps under *Song in the game* to import the song and select it. The [user guide](USER_GUIDE.md) has the steps and explains every setting.
+For Snowday, choose it at the top of the window, then follow **How to import** to import the song and select it. The [user guide](USER_GUIDE.md) has the steps and explains every setting.
 
 > [!IMPORTANT]
 > Sloppy Player simulates keyboard input. Check the rules of Roblox and of the experience you play in before using it; you use it at your own risk. This project is not affiliated with Roblox Corporation or the developers of Desert Bus or Snowday.
@@ -121,7 +113,7 @@ Expect a weaker result with:
 - **very dense music**: many notes at once or fast runs in several hands. The game has six strings, and every key press takes Windows a fraction of a millisecond, so large chords are pressed in quick groups and some notes may be left out;
 - **orchestral or many-track scores**: everything has to fit into three and a half octaves, so voices crowd together. Untick the tracks you don't need;
 - **MIDI recorded from a live performance**: uneven timing and heavy pedal blur chords and phrases;
-- **a melody that is not on top** (in the bass or an inner voice): *Guitar style* may follow the wrong line. Choose the melody track in Settings → Arrangement;
+- **a melody that is not on top** (in the bass or an inner voice): *Guitar style* may follow the wrong line. Choose the melody track in Settings, on the Arrangement page;
 - **the same note repeated very fast**: the game can swallow some of the repeats.
 
 When a piece sounds crowded, try *Simplify*, a lower *Speed*, fewer tracks or *Guitar style*, and listen again.
@@ -134,23 +126,21 @@ The program is not code-signed. Click **More info**, then **Run anyway**. The fu
 </details>
 
 <details>
-<summary><b>What is the analysis model, and do I need it?</b></summary>
+<summary><b>What is the analysis model?</b></summary>
 
-It is the M2BERT music model: it follows which notes belong to the same voice and finds the melody, so *Faithful* keeps voices connected when it moves notes by octaves and *Guitar style* picks the melody more reliably. Without it every piece is still arranged, with rules instead; most pieces come out the same or nearly the same.
-
-Install it in **Settings → Arrangement → Download** (244 MB). If the download is slow or blocked, download `encoder.onnx` from [the model release](https://github.com/Akureyri-i/sloppy-player/releases/tag/model-1) in your browser and choose **Install from file…**. The file is checked (size and SHA-256) before it is used. It is kept in `%LOCALAPPDATA%\SloppyPlayer\models`, so a new version of the program does not need it again.
+It is a shortened version of the M2BERT music model, and it comes with the program. It follows which notes belong to the same voice and finds the melody, so *Faithful* keeps voices connected when it moves notes by octaves and *Guitar style* picks the melody reliably.
 </details>
 
 <details>
-<summary><b>Why does the first analysis take a while?</b></summary>
+<summary><b>How long does arranging take?</b></summary>
 
-A piece that does not fit the guitar's range is analysed with the model (if installed) and the optimiser the first time it is opened: usually 10 to 20 seconds, a few minutes for long, dense pieces. The result is cached; changing speed or key timing afterwards only reschedules the keys.
+A piece that does not fit the guitar's range is analysed with the model the first time it is opened: usually one to five seconds, longer on a slow computer. The result is kept, so opening the piece again or changing a setting is faster still.
 </details>
 
 <details>
 <summary><b>Where are my settings?</b></summary>
 
-Settings are in `%APPDATA%\SloppyPlayer`, the analysis cache and the analysis model in `%LOCALAPPDATA%\SloppyPlayer`. Deleting the program folder and these two folders removes everything.
+Settings are in `%APPDATA%\SloppyPlayer`, the analysis cache in `%LOCALAPPDATA%\SloppyPlayer`. Deleting the program folder and these two folders removes everything.
 </details>
 
 <details>
@@ -166,12 +156,11 @@ Python 3.12, 64-bit, on Windows.
 
 ```
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt -r requirements-model.txt
-.venv\Scripts\python tools/setup_model.py --install
+.venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python launch.py
 ```
 
-`setup_model.py --install` downloads the official M2BERT checkpoint, checks its SHA-256 and converts it to ONNX (this step installs PyTorch and Transformers; the player itself runs the model with ONNX Runtime). Without the model the player still runs and arranges without it.
+The models are in `models/m2bert/`, and the arranger's inner loops in `guitar_player/kernel.cpp`, already built as `kernel.dll`; after changing the source, `tools/build_kernel.py` builds it again with Visual Studio 2022. `tools/build_exe.py` makes the Windows release.
 
 Tests: `.venv\Scripts\python -m unittest discover -s tests`
 
@@ -210,7 +199,7 @@ Sloppy Player stands on the following work. Details and licenses: [THIRD_PARTY.m
 - [ml3czus-autoplayer](https://github.com/ml3czus/ml3czus-autoplayer) by @ml3czus_: the sheet format Sloppy Player reads and writes.
 - [MIDIPlusPlus](https://github.com/Zephkek/MIDIPlusPlus): its key-sending code was studied as a reference.
 - MusicXML (W3C Music Notation Community Group).
-- PySide6 / Qt, OR-Tools, ONNX Runtime, NumPy, mido, keyboard, tinysoundfont, PyInstaller; PyTorch, Transformers, safetensors and ONNX to convert and train the models.
+- PySide6 / Qt, ONNX Runtime, NumPy, mido, keyboard, tinysoundfont, PyInstaller; PyTorch, Transformers, safetensors and ONNX to convert and train the models.
 
 ## License
 

@@ -4,13 +4,14 @@ POP909 (MIT, data/training/pop909/POP909/<nnn>/<nnn>.mid) names its tracks
 MELODY, BRIDGE and PIANO; each note's label is its track. The model never sees
 tracks: M2BERT encodes all notes as one stream, and roles.geometric_features
 uses no track, velocity or name. Split by song number: 8 train, 1 valid, 1 test
-in every 10. Frozen M2BERT features; a geometry-only head is trained on the same
-split as a control.
+in every 10. Features of the encoder the player runs (tools/m2bert.py), frozen; a
+geometry-only head is trained on the same split as a control.
 
   .venv/Scripts/python.exe tools/train_role_head.py            features + training
   .venv/Scripts/python.exe tools/train_role_head.py --reuse-features
 
-Writes models/m2bert/voice_roles.safetensors + .json and data/training/role_training.json.
+Writes models/m2bert/voice_roles.safetensors + .json and data/training/role_training.json;
+tools/export_onnx.py then writes the file the player uses.
 Features (float16, ~2 GB) go to .cache/role_features/ (rebuildable).
 """
 import argparse
@@ -26,8 +27,9 @@ from torch.nn import functional as F
 from safetensors.torch import save_file
 
 from guitar_player.midi import read_midi
-from guitar_player.music_model import CHECKPOINT_SHA256, MODEL_DIR, get_features
-from guitar_player.roles import ROLE_VERSION, ROLES, build_role_head, geometric_features
+from guitar_player.music_model import MODEL_DIR
+from guitar_player.roles import ROLES, geometric_features
+from tools.m2bert import CHECKPOINT_SHA256, ENCODER, Encoder, RoleHead
 
 ROOT = Path(__file__).resolve().parents[1]
 POP909 = ROOT/'data'/'training'/'pop909'/'POP909'
@@ -44,11 +46,12 @@ def prepare():
     FEATURES.mkdir(parents=True, exist_ok=True)
     parts = {name: dict(h=[], g=[], y=[], songs=[]) for name in ('train', 'valid', 'test')}
     folders = sorted(p for p in POP909.iterdir() if p.is_dir())
+    encoder = Encoder()
     for k, folder in enumerate(folders, 1):
         song = read_midi(str(folder/f'{folder.name}.mid'))
         track = {s.id: s.name.strip().upper() for s in song.sources}
         notes = [n for n in song.notes if track.get(n.source) in LABEL]
-        encoded, h, _ = get_features(song, notes, use_cache=False)
+        encoded, h = encoder.features(song, notes)
         by_id = {n.id: n for n in notes}
         ordered = [by_id[int(i)] for i in encoded.ids]
         part = parts[split_of(int(folder.name))]
@@ -123,7 +126,7 @@ def metrics(logits, y, temperature=1.):
 
 def fit(data, use_model, epochs, device):
     torch.manual_seed(SEED)
-    head = build_role_head(use_model).to(device)
+    head = RoleHead(use_model).to(device)
     optimizer = torch.optim.AdamW(head.parameters(), lr=.001, weight_decay=.01)
     counts = torch.bincount(data['train']['y'], minlength=3).float()
     weights = (counts.sum()/(3*counts)).to(device)
@@ -152,9 +155,9 @@ def fit(data, use_model, epochs, device):
     valid = logits_of('valid')
     temperature = float(min(np.geomspace(.5, 3., 61),
                             key=lambda t: float(F.cross_entropy(valid/t, data['valid']['y']))))
-    result = dict(role_version=ROLE_VERSION, roles=list(ROLES), temperature=temperature, epochs=epochs, seed=SEED,
+    result = dict(roles=list(ROLES), temperature=temperature, epochs=epochs, seed=SEED,
                   training_domain='POP909 MELODY / BRIDGE / PIANO tracks, merged anonymous stream; whole songs in onset order',
-                  frozen_encoder_sha256=CHECKPOINT_SHA256 if use_model else None,
+                  encoder=ENCODER if use_model else None, checkpoint_sha256=CHECKPOINT_SHA256 if use_model else None,
                   selection='lowest validation NLL; temperature on validation only', history=history,
                   splits={name: dict(metrics(logits_of(name), data[name]['y'], temperature),
                                      songs=len(data[name]['songs']), notes=len(data[name]['y']))

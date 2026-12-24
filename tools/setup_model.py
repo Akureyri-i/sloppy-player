@@ -1,8 +1,13 @@
-"""Install/check the local model without executing downloaded repository code."""
+"""Get M2BERT's official files, to export the encoder again or to train the heads. The player
+needs none of this: the models it runs are in models/m2bert/.
+
+  python tools/setup_model.py [--install]
+Downloads the official checkpoint (749 MB), its vocabulary and configuration into
+models/m2bert/, each checked against its SHA-256; no downloaded code is run. --install first
+installs PyTorch (CPU) and the packages of requirements-export.txt.
+"""
 import argparse
 import hashlib
-import importlib.metadata
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,7 +16,6 @@ import tempfile
 import urllib.request
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT))
 FILES={
  'model_best.ckpt':('https://media.githubusercontent.com/media/york135/M2BERT_files/main/M2BERT_pretrained_model/model_best.ckpt',
                     'cf15015f8ed1bdf94983812ffb3229e51548b676dc5ceda76b91a09056b40f63'),
@@ -26,7 +30,7 @@ def sha(path):
 
 
 def download(url,target,expected):
-    """Only replace a model after the complete download passes its checksum."""
+    """Only replace a file after the complete download passes its checksum."""
     target=Path(target);target.parent.mkdir(parents=True,exist_ok=True)
     temporary=None
     try:
@@ -46,40 +50,16 @@ def download(url,target,expected):
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--install',action='store_true')
-    parser.add_argument('--check',action='store_true')
-    parser.add_argument('--report',help='Optional local installation report')
     args=parser.parse_args();folder=ROOT/'models'/'m2bert'
     if args.install:
-        # PyTorch (CPU) and Transformers only convert the official checkpoint to ONNX here;
-        # the player itself runs the models with ONNX Runtime (requirements-model.txt).
         subprocess.run([sys.executable,'-m','pip','install','torch==2.8.0','--index-url','https://download.pytorch.org/whl/cpu'],check=True)
-        subprocess.run([sys.executable,'-m','pip','install','-r',str(ROOT/'requirements.txt'),'-r',str(ROOT/'requirements-model.txt'),
-                        '-r',str(ROOT/'requirements-export.txt')],check=True)
+        subprocess.run([sys.executable,'-m','pip','install','-r',str(ROOT/'requirements-export.txt')],check=True)
     for name,(url,expected) in FILES.items():
         target=folder/name
         if target.exists() and sha(target)==expected:continue
-        if args.check:raise SystemExit(f'Missing or invalid: {name}')
         print('Downloading',name,flush=True)
         download(url,target,expected)
-    for name in ('voice_edges.onnx','voice_edges.json','voice_roles.onnx','voice_roles.json'):
-        if not (folder/name).is_file():raise SystemExit('Missing project-trained voice head: '+name)
-    if not (folder/'encoder.onnx').is_file():
-        if args.check:raise SystemExit('Missing: encoder.onnx (run tools/setup_model.py --install)')
-        subprocess.run([sys.executable,str(ROOT/'tools'/'export_onnx.py'),'--check'],check=True)
-    from guitar_player.music_model import OnnxFeatures
-    from guitar_player.voice_edges import edge_session
-    from guitar_player.roles import role_session
-    OnnxFeatures();_,_,head_hash=edge_session(str(folder/'voice_edges.onnx'));role_session(str(folder/'voice_roles.onnx'))
-    result=dict(weights={name:sha(folder/name) for name in FILES},encoder_onnx_sha256=sha(folder/'encoder.onnx'),
-                head_sha256=head_hash,role_head_sha256=sha(folder/'voice_roles.onnx'),
-                packages={name:importlib.metadata.version(name) for name in ('onnxruntime','numpy','ortools')})
-    if args.report:
-        target=Path(args.report);target.parent.mkdir(parents=True,exist_ok=True)
-        target.write_text(json.dumps(result,indent=2),encoding='utf8')
-    print(json.dumps(result,indent=2))
+    print('The official files are in',folder)
 
 
-if __name__=='__main__':
-    try:main()
-    except (OSError,ValueError,RuntimeError,ImportError,subprocess.CalledProcessError) as exc:
-        raise SystemExit('Model setup failed; rerun after resolving the error: '+str(exc))
+if __name__=='__main__':main()

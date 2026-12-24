@@ -1,4 +1,4 @@
-# Only to convert the checkpoint to ONNX (tools/export_onnx.py) and to train the heads.
+# Only to export the encoder (tools/export_onnx.py) and to train the heads; installed by tools/setup_model.py.
 # PyTorch is installed separately: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
 transformers==4.51.3
 safetensors==0.6.2

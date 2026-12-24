@@ -3,29 +3,26 @@ arrangement out as one (the sheet box of that player takes it as it is)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from ..i18n import tr
 from .common import IconButton, copy_text, label
+from .frame import Dialog
 from .widgets import app_icon
-from .winstyle import tint_title_bar
 
 
-class SheetDialog(QDialog):
+class SheetDialog(Dialog):
     opened = Signal(str)              # pasted sheet text, to open
     save_requested = Signal()         # save the shown sheet as a .txt file
 
     def __init__(self, palette, parent=None, text=None, note=''):
         """text: the sheet to show for copying; None: an empty box to paste one into."""
-        super().__init__(parent)
-        self.setObjectName('Root')
-        self.p = palette
         self.pasting = text is None
-        self.setWindowTitle(tr('sheet.paste_title' if self.pasting else 'sheet.export_title'))
+        super().__init__(palette, tr('sheet.paste_title' if self.pasting else 'sheet.export_title'), parent)
         self.setWindowIcon(app_icon())
-        self.resize(720, 480)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 18, 22, 18)
+        self.start_size(720, 510)
+        layout = QVBoxLayout(self.body)
+        layout.setContentsMargins(20, 4, 20, 16)
         layout.setSpacing(12)
         hint = label(tr('sheet.paste_hint' if self.pasting else 'sheet.export_hint'), 'secondary')
         hint.setWordWrap(True)
@@ -66,12 +63,8 @@ class SheetDialog(QDialog):
 
     def copy(self):
         copy_text(self.text.toPlainText())
-        self.copy_button.setText(' '+tr('sheet.copied'))
+        self.copy_button.set_text(tr('sheet.copied'))
 
     def _open(self):
         self.opened.emit(self.text.toPlainText())
         self.close()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        tint_title_bar(self, self.p)

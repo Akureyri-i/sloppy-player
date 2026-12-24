@@ -1,9 +1,6 @@
-"""Windows-only window chrome: tint the native title bar to match the palette.
-
-Uses the documented DWM attributes (Windows 11 22000+) instead of a frameless
-window, so snapping, resizing and the system menu keep working. Older Windows
-silently keeps the default title bar.
-"""
+"""What Windows itself draws around our windows, in the palette's colours: the thin border and
+the system menu (and the title bar, for a window that keeps it; frame.py replaces it).
+Documented DWM attributes of Windows 11 (22000+); older versions ignore them."""
 import ctypes
 import sys
 
@@ -22,20 +19,14 @@ def _colorref(colour):
 
 
 def tint_title_bar(widget, p):
-    if sys.platform != 'win32':
-        return False
-    try:
-        hwnd = ctypes.c_void_p(int(widget.winId()))
-        set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
-        dark = ctypes.c_int(1 if p.dark else 0)
-        set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark))
-        for attribute, colour in ((DWMWA_CAPTION_COLOR, p.bg), (DWMWA_TEXT_COLOR, p.text),
-                                  (DWMWA_BORDER_COLOR, p.border)):
-            value = _colorref(colour)
-            set_attribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
-        return True
-    except (OSError, AttributeError):
-        return False
+    hwnd = ctypes.c_void_p(int(widget.winId()))
+    set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+    dark = ctypes.c_int(1 if p.dark else 0)
+    set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark))
+    for attribute, colour in ((DWMWA_CAPTION_COLOR, p.chrome), (DWMWA_TEXT_COLOR, p.text),
+                              (DWMWA_BORDER_COLOR, p.line)):
+        value = _colorref(colour)
+        set_attribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
 
 
 def round_corners(widget):

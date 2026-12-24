@@ -11,8 +11,9 @@ import numpy as np
 from guitar_player.arrange import arrange
 from guitar_player.joint import analyze_structure,optimize,repeated_motifs
 from guitar_player.model import Config
-from guitar_player.music_model import encode_notes,window_starts,ModelUnavailable,get_features
-from guitar_player.voice_edges import candidate_pairs,geometric_features,predict_edges
+from guitar_player.music_model import encode_notes,window_starts,ModelUnavailable,features
+from guitar_player.reading import read_score
+from guitar_player.voice_edges import predict_edges
 from tests.test_core import note,song,validate,midi_song
 import mido
 
@@ -114,7 +115,7 @@ class JointTests(unittest.TestCase):
 
     def test_unavailable_model_is_explicit_not_silent_success(self):
         s=song([note(i,p,i*.2) for i,p in enumerate([40,64,86])])
-        with patch('guitar_player.joint.get_features',side_effect=ModelUnavailable('test missing weights')):
+        with patch('guitar_player.joint.read_score',side_effect=ModelUnavailable('test missing weights')):
             a=arrange(s,Config(arranger='model'));validate(a)
         self.assertFalse(a.stats['analysis']['model_used'])
         self.assertIn('test missing weights',a.stats['analysis']['fallback_reason'])
@@ -123,7 +124,7 @@ class JointTests(unittest.TestCase):
     def test_auto_can_reject_a_worse_joint_layout(self):
         s=song([note(i,p,i*.25) for i,p in enumerate([80,82,84,85,84,82,80])])
         poor={n.id: n.pitch-12 if n.id%2 or n.pitch>84 else n.pitch for n in s.notes}
-        with patch('guitar_player.joint.cached_optimize',return_value=(poor,{})):
+        with patch('guitar_player.joint.optimize',return_value=(poor,{})):
             a=arrange(s,Config(arranger='joint'))
         self.assertTrue(a.stats['recommendation']['candidate'].startswith('baseline:'))
         self.assertEqual(a.stats['recommendation']['layout_backend'],'legacy')
@@ -131,63 +132,45 @@ class JointTests(unittest.TestCase):
 
 
 class RealModelTests(unittest.TestCase):
-    @unittest.skipUnless(Path('models/m2bert/voice_edges.onnx').exists() and importlib.util.find_spec('onnxruntime'),
-                         'exported head or ONNX Runtime not installed')
+    """The model files that ship with the program."""
     def test_cached_features_use_stable_scores_after_restart(self):
         from guitar_player.voice_edges import edge_session
         ns=[note(i*2+j,p,i*.25) for i in range(8) for j,p in enumerate([50+i%4,75+i%5])]
         h=np.random.default_rng(8721).normal(size=(len(ns),768)).astype(np.float32)
-        edge_session.cache_clear();_,a,_=predict_edges(ns,h)
-        edge_session.cache_clear();_,b,_=predict_edges(ns,h)       # a new session, as after a restart
+        edge_session.cache_clear();_,a=predict_edges(ns,h)
+        edge_session.cache_clear();_,b=predict_edges(ns,h)       # a new session, as after a restart
         np.testing.assert_array_equal(a,b)
 
-    @unittest.skipUnless(all(Path('models/m2bert/'+n).exists() for n in ('encoder.onnx','voice_edges.safetensors','voice_edges.onnx'))
-                         and importlib.util.find_spec('torch') and importlib.util.find_spec('onnxruntime'),
-                         'needs the exported models, PyTorch and ONNX Runtime')
-    def test_onnx_matches_pytorch(self):
-        from guitar_player import music_model
-        from guitar_player.voice_edges import load_edge_head
-        import torch
-        s=song([note(i*2+j,p,i*.25) for i in range(40) for j,p in enumerate([50+i%7,75+i%5])])
-        encoded=music_model.encode_notes(s,s.notes)
-        expected=music_model.M2BertFeatures(device='cpu').extract(encoded)
-        got=music_model.OnnxFeatures().extract(encoded)
-        self.assertLess(float(np.abs(got-expected).max()),1e-3)
-        index={n.id:n for n in s.notes};ns=[index[int(i)] for i in encoded.ids]
-        pairs,p,_=predict_edges(ns,expected)
-        head,metadata,_=load_edge_head('models/m2bert/voice_edges.safetensors')
-        with torch.inference_mode():
-            q=torch.sigmoid(head(*(torch.from_numpy(x) for x in (expected[pairs[:,0]],expected[pairs[:,1]],
-                geometric_features(ns,pairs).astype(np.float32))))/metadata['temperature']).numpy()
-        self.assertLess(float(np.abs(p-q).max()),1e-5)
+    @unittest.skipUnless(Path('models/m2bert/encoder.safetensors').exists() and importlib.util.find_spec('torch')
+                         and importlib.util.find_spec('onnx'),'needs the official weights, PyTorch and ONNX')
+    def test_the_exported_files_match_the_trained_networks(self):
+        from tools.export_onnx import differences
+        self.assertLess(max(differences().values()),1e-3)
 
-    @unittest.skipUnless(Path('models/m2bert/encoder.safetensors').exists() and Path('models/m2bert/model_best.ckpt').exists(),
-                         'both encoder files needed')
+    @unittest.skipUnless(Path('models/m2bert/encoder.safetensors').exists() and Path('models/m2bert/model_best.ckpt').exists()
+                         and importlib.util.find_spec('torch'),'both encoder files needed')
     def test_weights_only_encoder_matches_the_checkpoint(self):
-        import shutil,tempfile
-        from guitar_player import music_model
-        s=song([note(i*2+j,p,i*.25) for i in range(8) for j,p in enumerate([50+i%4,75+i%5])])
-        encoded=music_model.encode_notes(s,s.notes)
-        with tempfile.TemporaryDirectory() as folder:
-            for name in ('CP.pkl','config.json','model_best.ckpt'):shutil.copy(music_model.MODEL_DIR/name,Path(folder)/name)
-            official=music_model.M2BertFeatures(directory=folder,device='cpu').extract(encoded)
-        np.testing.assert_array_equal(music_model.M2BertFeatures(device='cpu').extract(encoded),official)
+        import torch
+        from safetensors.torch import load_file
+        state=torch.load('models/m2bert/model_best.ckpt',map_location='cpu',weights_only=True)['state_dict']
+        weights=load_file('models/m2bert/encoder.safetensors')
+        self.assertEqual(state.keys(),weights.keys())
+        self.assertTrue(all(torch.equal(state[k],weights[k]) for k in state))
 
-    @unittest.skipUnless(Path('models/m2bert/model_best.ckpt').exists() or Path('models/m2bert/encoder.safetensors').exists(),
-                         'local model not installed')
-    def test_real_model_features_and_trained_head(self):
+    def test_real_model_features_and_trained_heads(self):
         s=song([note(i*2+j,p,i*.25) for i in range(8) for j,p in enumerate([50+i%4,75+i%5])])
-        e,h,info=get_features(s,s.notes)
+        _,h=features(s,s.notes)
         self.assertEqual(h.shape,(16,768));self.assertTrue(np.isfinite(h).all())
         self.assertGreater(float(np.std(h)),.01)
-        index={n.id:n for n in s.notes};ns=[index[int(i)] for i in e.ids]
-        pairs,p,metadata=predict_edges(ns,h)
-        self.assertEqual(len(p),len(pairs));self.assertTrue(((p>=0)&(p<=1)).all())
-        self.assertGreater(float(p.max()-p.min()),.05)
-        # Explicit full adaptation: auto would play this in-range fixture as written.
-        a=arrange(s,Config(mode='full',arranger='model'));validate(a)
+        with tempfile.TemporaryDirectory() as folder,patch('guitar_player.reading.CACHE_ROOT',Path(folder)):
+            reading=read_score(s,s.notes)
+            self.assertEqual(sorted(reading.ids.tolist()),list(range(16)))
+            self.assertEqual(len(reading.links),len(reading.pairs));self.assertTrue(((reading.links>=0)&(reading.links<=1)).all())
+            self.assertGreater(float(reading.links.max()-reading.links.min()),.05)
+            np.testing.assert_allclose(reading.roles.sum(1),1,atol=1e-5)
+            # Explicit full adaptation: auto would play this in-range fixture as written.
+            a=arrange(s,Config(mode='full',arranger='model'));validate(a)
         self.assertTrue(a.stats['joint']['model_used'])
-        self.assertTrue(a.stats['joint']['head_sha256'])
 
     def test_voice_training_splits_are_disjoint_by_work_family(self):
         path=Path('data/training/voice_corpus.json')
@@ -218,19 +201,13 @@ class SpeedPathTests(unittest.TestCase):
         import threading
         from guitar_player import music_model as music
         from guitar_player.jobs import Cancelled, task_context
-        cancel=threading.Event()
-
-        class SlowModel:
-            device='cpu'
-            def __init__(self):cancel.set()   # the user changes a setting while loading
-            def extract(self,encoded):raise AssertionError('should stop before inference')
-        s=song([note(i,60+i,i*.25) for i in range(4)])
-        with tempfile.TemporaryDirectory() as directory,patch.object(music,'CACHE_DIR',Path(directory)),\
-                patch.object(music,'_backend',None),patch.object(music,'M2BertFeatures',SlowModel),\
-                patch.object(music,'OnnxFeatures',SlowModel):
-            with task_context(cancel,lambda stage:None),self.assertRaises(Cancelled):
-                music.get_features(s,s.notes,use_cache=False)
-            self.assertIsInstance(music._backend,SlowModel)
+        cancel=threading.Event();loaded=[]
+        def slow(path):
+            cancel.set();loaded.append(path);return 'the model'      # the user changes a setting while loading
+        with patch.object(music,'_encoder',None),patch.object(music,'onnx_session',slow):
+            with task_context(cancel,lambda stage:None),self.assertRaises(Cancelled):music.encoder()
+            self.assertEqual(music.encoder(),'the model')
+        self.assertEqual(len(loaded),1)
 
 
 class PrepareTests(unittest.TestCase):
@@ -239,14 +216,13 @@ class PrepareTests(unittest.TestCase):
         from guitar_player.engine import prepare
         s=song([note(i,(97+i*7)%30+80,i*.31,source=f'0:{i%3}') for i in range(40)])
         calls=[]
-        real=joint.optimize
+        real=joint._analyze_structure
         def counted(*args,**kwargs):
             calls.append(1);return real(*args,**kwargs)
-        with tempfile.TemporaryDirectory() as directory,patch.object(joint,'optimize',counted),\
-                patch.object(joint,'CACHE_ROOT',Path(directory)):
+        with patch.object(joint,'_analyze_structure',counted):
             prepare(s,Config(mode='full',arranger='joint'))
             self.assertEqual(len(calls),1)
             for speed in (1.5,.75):
                 a=arrange(s,Config(mode='full',arranger='joint',speed=speed));validate(a)
-                self.assertTrue(a.stats['joint']['plan_cache_hit'])
+                self.assertTrue(a.stats['joint']['structure_reused'])
             self.assertEqual(len(calls),1)

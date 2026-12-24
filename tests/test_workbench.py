@@ -55,9 +55,9 @@ class UiPreferencesTests(unittest.TestCase):
     def test_ui_preferences_do_not_replace_per_song_config(self):
         with tempfile.TemporaryDirectory() as directory:
             prefs=Preferences(Path(directory)/'settings.json');config=Config(speed=1.37)
-            prefs.save('song',config);prefs.save_ui(theme='午夜',view='力度轮廓',source='原谱')
+            prefs.save('song',config);prefs.save_ui(colours='午夜',view='力度轮廓',source='原谱')
             self.assertEqual(prefs.get('song'),config)
-            prefs.save('second',Config());self.assertEqual(prefs.get_ui()['theme'],'午夜')
+            prefs.save('second',Config());self.assertEqual(prefs.get_ui()['colours'],'午夜')
             self.assertIsNone(prefs.get('__ui__'))
 
     def test_corrupt_ui_settings_are_ignored(self):

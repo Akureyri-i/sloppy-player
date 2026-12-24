@@ -3,13 +3,12 @@ move a step, and a string sounds one note at a time. In 通用模式 the song's 
 every string at fret k, so a step is a fret position; in 曲谱模式 (visual.song_steps) each
 step is a hand shape of the piece's own song.
 
-指法谱 (StepStrip): the steps around the playhead in playing order, one tile each: a chord
-chart in 曲谱模式 (the frets as numbers in songs that use the whole neck) with its number
-in the game's song (and the keys to it, where the player goes back to earlier steps),
-the fret in 通用模式; the current one marked, a click moves the playhead there.
-指板 (FretboardView): the neck at the playhead: where the hand is (the whole shape in
-曲谱模式), what changes at the next step, the notes still sounding, and a brief cross
-where a note was cut short.
+指法谱 (StepStrip): the steps around the playhead in playing order: a chord chart each in
+曲谱模式 (in songs that use the whole neck, the frets on one long six-line tab) with its
+number in the game's song (and the keys to it, where the player goes back to earlier
+steps), the fret in 通用模式; the current one on a raised block, a click moves the playhead.
+指板 (FretboardView): the neck at the playhead: what the hand holds, what changes at the
+next step, the notes still sounding, and a brief cross where a note was cut short.
 六线谱 (TabView): a tab-style timeline: the fret of each pluck, how long it really
 sounds, the cut-short remainder dashed, the score's X's, and the steps on top.
 """
@@ -19,21 +18,22 @@ from bisect import bisect_right
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ..i18n import tr
 from ..model import SNOW_DAY
-from . import keyboardview
 from .keyboardview import FADE, KeyboardView
-from .scoreview import DetailView, clock, draw_cross, font, note_name
+from .scoreview import DetailView, clock, draw_cross, draw_ring, note_name
 from .theme import CUT, mix, readable_on
+from .widgets import draw_key, font
 
 BOARD, TAB = 'board', 'tab'
 FRETS = SNOW_DAY.frets
 STRINGS = len(SNOW_DAY.string_keys)
 CROSS = .45      # seconds the cut-short cross stays on the fretboard
 WIDE = 5         # frets from the lowest to the highest that still make one hand's position
+GUTTER = 84      # the string keys, left of the neck and of the steps
 
 
 def position_at(moves, t):
@@ -74,11 +74,11 @@ def draw_chord(painter, rect, shape, dots, p):
     gx, gy = (rect.width()-18)/5, (rect.height()-15)/rows
     x = lambda s: left+s*gx
     y = lambda r: top+r*gy
-    grid = QColor(mix(p.border, p.text2, .25))
+    grid = QColor(mix(p.line, p.text2, .35))
     for r in range(rows+1):
         painter.setPen(QPen(grid, 2.6 if r == 0 and base == 1 else 1))
         painter.drawLine(QPointF(x(0), y(r)), QPointF(x(5), y(r)))
-    painter.setPen(QPen(QColor(mix(p.border, p.text2, .4)), 1))
+    painter.setPen(QPen(grid, 1))
     for s in range(6):
         painter.drawLine(QPointF(x(s), y(0)), QPointF(x(s), y(rows)))
     if base > 1:
@@ -87,13 +87,12 @@ def draw_chord(painter, rect, shape, dots, p):
         painter.drawText(QRectF(rect.left(), y(0), 10, gy), Qt.AlignCenter, str(base))
     r = min(gx, gy)*.36
     for s, f in enumerate(shape):
+        painter.setPen(QPen(QColor(p.text2), 1.2))
         if f < 0:
-            painter.setPen(QPen(QColor(p.text2), 1.2))
             c = QPointF(x(s), top-6)
             painter.drawLine(QPointF(c.x()-2.6, c.y()-2.6), QPointF(c.x()+2.6, c.y()+2.6))
             painter.drawLine(QPointF(c.x()-2.6, c.y()+2.6), QPointF(c.x()+2.6, c.y()-2.6))
         elif f == 0:
-            painter.setPen(QPen(QColor(p.text2), 1.2))
             painter.setBrush(Qt.NoBrush)
             painter.drawEllipse(QPointF(x(s), top-6), 2.8, 2.8)
         else:
@@ -108,28 +107,10 @@ def wide(shape):
     return bool(span) and span[1]-span[0] > WIDE
 
 
-def draw_frets(painter, rect, shape, ink, p):
-    """A step as a column of tab: the fret on each string, the high string on top."""
-    row = rect.height()/STRINGS
-    size = min(10.5, max(7., row*.62))
-    middle = rect.center().x()
-    for s, f in enumerate(shape):
-        y = rect.top()+(STRINGS-1-s+.5)*row
-        text = '' if f < 0 else str(f)
-        painter.setFont(font(size, QFont.DemiBold))
-        gap = painter.fontMetrics().horizontalAdvance(text)/2+4 if text else 0
-        painter.setPen(QPen(QColor(mix(p.border, p.text2, .25)), 1))
-        painter.drawLine(QPointF(rect.left()+6, y), QPointF(middle-gap, y))
-        painter.drawLine(QPointF(middle+gap, y), QPointF(rect.right()-6, y))
-        if text:
-            painter.setPen(QColor(ink))
-            painter.drawText(QRectF(middle-20, y-row/2, 40, row), Qt.AlignCenter, text)
-
-
 class StepStrip(QWidget):
     """指法谱: the steps around the playhead (see the module docstring)."""
     seek = Signal(float)
-    PAD, GAP = 12., 10.
+    TILE = 78.
 
     def __init__(self, palette, parent=None):
         super().__init__(parent)
@@ -138,7 +119,7 @@ class StepStrip(QWidget):
         self.steps = None           # 曲谱模式: song_steps
         self.frets = False
         self.moves = [(0., 0)]      # 通用模式: fret_positions
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)     # fills its card
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setCursor(Qt.PointingHandCursor)
         self._tiles = []
 
@@ -152,77 +133,92 @@ class StepStrip(QWidget):
         self.update()
 
     def set_position(self, position):
-        self.position = position
-        self.update()
+        if position != self.position:
+            self.position = position
+            self.update()
 
     def _items(self):
         """[(start, shape or None, caption, fret)] of every step played."""
         if self.steps:
-            items = []
-            for start, shape, name, _ in self.steps:
-                span = hand_span(shape)
-                caption = name if is_chord(name) else '' if self.frets else (
-                    tr('view.span', low=span[0], high=span[1]) if span else tr('view.open'))
-                items.append((start, shape, caption, None))
-            return items
+            return [(start, shape, name.replace('#', '♯') if is_chord(name) else self._span(shape), None)
+                    for start, shape, name, _ in self.steps]
         return [(start, None, clock(start), fret) for start, fret in self.moves]
 
+    def _span(self, shape):
+        span = hand_span(shape)
+        if self.frets:
+            return ''
+        return tr('view.span', low=span[0], high=span[1]) if span else tr('view.open')
+
     def paintEvent(self, _):
-        p = self.p
-        painter = QPainter(self)
+        p, painter = self.p, QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        items = self._items()
-        song = bool(self.steps)
-        h = self.height()
-        tile_h = h-2*self.PAD
-        tile_w = min(92., max(64., tile_h*.66)) if song else 72.
-        count = max(1, int((self.width()-2*self.PAD+self.GAP)//(tile_w+self.GAP)))
+        items, song, h = self._items(), bool(self.steps), self.height()
         now = step_at(items, self.position) if items else 0
+        left = Qt.AlignLeft | Qt.AlignVCenter
+        painter.setPen(QColor(p.text2))
+        painter.setFont(font(9, QFont.DemiBold))
+        painter.drawText(QRectF(20, 9, GUTTER, 18), left, tr('view.steps' if song else 'view.track'))
+        if song:
+            painter.setFont(font(9))
+            painter.drawText(QRectF(20, 27, GUTTER, 18), left,
+                             tr('view.step_count', count=max(s[3] for s in self.steps)+1))
         returns = song and any(b[3] < a[3] for a, b in zip(self.steps, self.steps[1:]))
-        first = max(0, min(now-2, len(items)-count))
+        first = max(0, now-2)
+        block = QRectF(GUTTER+(now-first)*self.TILE+4, 6, self.TILE-8, h-12)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(p.raised))
+        painter.drawRoundedRect(block, 9, 9)
+        top, bottom = 42., h-(36. if h >= 130 else 14.)      # the six lines; a short strip has no captions
+        row = (bottom-top)/(STRINGS-1)
+        if self.frets:
+            painter.setPen(QPen(QColor(p.line), 1))
+            for s in range(STRINGS):
+                painter.drawLine(QPointF(GUTTER, top+s*row), QPointF(self.width(), top+s*row))
         self._tiles = []
-        for slot in range(count):
-            i = first+slot
-            if i >= len(items):
+        for i in range(first, len(items)):
+            box = QRectF(GUTTER+(i-first)*self.TILE, 0, self.TILE, h)
+            if box.left() > self.width():
                 break
             start, shape, caption, fret = items[i]
-            box = QRectF(self.PAD+slot*(tile_w+self.GAP), self.PAD, tile_w, tile_h)
             self._tiles.append((box, start))
-            painter.setOpacity(.42 if i < now else 1.)
-            if i == now:
-                painter.setPen(QPen(QColor(p.accent), 2))
-                painter.setBrush(QColor(mix(p.surface, p.accent, .10)))
-                painter.drawRoundedRect(box.adjusted(1, 1, -1, -1), 10, 10)
-            inner = box.adjusted(8, 6, -8, -6)
-            painter.setFont(font(8))
-            painter.setPen(QColor(p.text2))
+            current, past = i == now, i < now
+            ink = p.faint if past else p.text
             number = str(self.steps[i][3]+1) if song else ''
-            if returns and i > now:
+            if returns and i > now+1:
                 number = f'{presses(self.steps, i)} {number}'       # how the player gets there
-            painter.drawText(QRectF(inner.left(), inner.top(), inner.width(), 14), Qt.AlignLeft | Qt.AlignVCenter, number)
-            tag = tr('view.now') if i == now else tr('view.next') if i == now+1 else ''
-            if tag:
-                painter.setFont(font(8, QFont.DemiBold))
-                painter.setPen(QColor(p.accent if i == now else p.text))
-                painter.drawText(QRectF(inner.left(), inner.top(), inner.width(), 14), Qt.AlignRight | Qt.AlignVCenter, tag)
-            name_h = 0 if self.frets and tile_h < 110 else 18        # small windows need the room for the numbers
-            if song:
-                chart = QRectF(inner.left(), inner.top()+16, inner.width(), inner.height()-16-name_h)
-                (draw_frets if self.frets else draw_chord)(painter, chart, shape, p.accent if i == now else
-                                                           p.text if self.frets else p.text2, p)
-                if not name_h:
-                    continue
-                painter.setFont(font(9, QFont.DemiBold) if is_chord(self.steps[i][2]) else font(8.5))
-                painter.setPen(QColor(p.text if is_chord(self.steps[i][2]) else p.text2))
+            tag = tr('view.now') if current else tr('view.next') if i == now+1 else ''
+            painter.setFont(font(9, QFont.DemiBold if tag else QFont.Normal))
+            painter.setPen(QColor(p.accent if current else p.faint if past else p.text2))
+            painter.drawText(QRectF(box.left(), 10, box.width(), 18), Qt.AlignCenter, f'{number} {tag}'.strip())
+            if self.frets:
+                self._frets(painter, box, shape, top, row, current, ink)
+            elif song:
+                chart = QRectF(box.left()+10, 28, box.width()-20, h-28-(30 if h >= 130 else 14))
+                draw_chord(painter, chart, shape, p.accent if current else ink if past else p.text2, p)
             else:
-                painter.setFont(font(19, QFont.DemiBold))
-                painter.setPen(QColor(p.accent if i == now else p.text))
-                painter.drawText(QRectF(inner.left(), inner.top()+14, inner.width(), inner.height()-14-name_h),
-                                 Qt.AlignCenter, tr('view.fret', fret=fret))
-                painter.setFont(font(8))
-                painter.setPen(QColor(p.text2))
-            painter.drawText(QRectF(inner.left()-6, inner.bottom()-name_h, inner.width()+12, name_h), Qt.AlignCenter, caption)
-        painter.setOpacity(1.)
+                painter.setFont(font(17, QFont.DemiBold))
+                painter.setPen(QColor(p.accent if current else ink))
+                painter.drawText(QRectF(box.left(), 26, box.width(), h-26-28), Qt.AlignCenter, str(fret))
+            if caption and h >= 130:
+                chord = song and is_chord(self.steps[i][2])
+                painter.setFont(font(9, QFont.DemiBold if chord else QFont.Normal))
+                painter.setPen(QColor(p.faint if past else p.text if chord else p.text2))
+                painter.drawText(QRectF(box.left()-6, h-31, box.width()+12, 18), Qt.AlignCenter, caption)
+
+    def _frets(self, painter, box, shape, top, row, current, ink):
+        """One step on the six lines: the fret on each string, the high string on top."""
+        p = self.p
+        painter.setFont(font(min(10., max(7.5, row*.62)), QFont.DemiBold))
+        middle = box.center().x()
+        for s, f in enumerate(shape):
+            if f < 0:
+                continue
+            y, text = top+(STRINGS-1-s)*row, str(f)
+            half = painter.fontMetrics().horizontalAdvance(text)/2+4
+            painter.fillRect(QRectF(middle-half, y-row*.45, 2*half, row*.9), QColor(p.raised if current else p.chrome))
+            painter.setPen(QColor(p.accent if current else ink))
+            painter.drawText(QRectF(middle-20, y-9, 40, 18), Qt.AlignCenter, text)
 
     def mousePressEvent(self, event):
         for box, start in self._tiles:
@@ -241,214 +237,146 @@ class FretboardView(KeyboardView):
         self.moves, self.steps = moves, steps
         self.update()
 
-    def paintEvent(self, _):
-        p, t = self.p, self.position
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        key_w = 40.
-        gutter = 8+key_w+10
-        right = w-8
-        col = (right-gutter)/FRETS
-        badge, numbers, pills = (32., 22., 32.) if h >= 200 else (27., 19., 28.)      # a small window
-        top = badge
-        board_h = max(84., min(STRINGS*56., h-badge-numbers-pills-8))
-        row = board_h/STRINGS
-        x = lambda k: gutter+(k+.5)*col
-        y = lambda s: top+(STRINGS-1-s+.5)*row
-        nut = gutter+col
-        sounding = [n for n in self.score.between(t, t+1e-6) if n.start <= t < n.end]
-        cuts = [n for n in self.score.between(t-CROSS, t+1e-6) if n.cut is not None and n.end <= t < n.end+CROSS]
+    def _at(self, t):
+        """What the hand holds at t: (shape per string, next shape or None, key pressed for the
+        latest move, the frets held)."""
         if self.steps:
             k = step_at(self.steps, t)
             shape = self.steps[k][1]
             after = self.steps[k+1][1] if k+1 < len(self.steps) else None
-            age = t-self.steps[k][0]
-            lit_key = presses(self.steps, k)[:1].lower() if k > 0 and age <= FADE else None
-            span = hand_span(shape)
-            text = tr('view.step', step=self.steps[k][3]+1, count=max(s[3] for s in self.steps)+1)
-            if is_chord(self.steps[k][2]):
-                text += ' · '+self.steps[k][2]
-            held = set(f for f in shape if f > 0)
-        else:
-            fret, age, before, after_fret = position_at(self.moves, t)
-            lit_key = None
-            if before is not None and age <= FADE:
-                lit_key = SNOW_DAY.next_key if fret > before else SNOW_DAY.previous_key
-            span = (fret, fret)
-            after = (after_fret,)*STRINGS if after_fret is not None else None
-            shape = None
-            text = tr('view.fret', fret=fret)
-            held = {fret}
-        self._neck(painter, nut, right, top, board_h, row, col, gutter, x)
+            key = presses(self.steps, k)[:1].lower() if k > 0 and t-self.steps[k][0] <= FADE else None
+            return shape, after, key, {f for f in shape if f > 0}
+        fret, age, before, after = position_at(self.moves, t)
+        key = None
+        if before is not None and age <= FADE:
+            key = SNOW_DAY.next_key if fret > before else SNOW_DAY.previous_key
+        return None, (after,)*STRINGS if after is not None else None, key, {fret}
 
-        # Where the hand is: a band over the frets it holds.
-        if span and not (shape and wide(shape)):
-            band = QRectF(x(span[0])-col*.48, top-6, (span[1]-span[0]+.96)*col, board_h+12)
-            fill = QColor(p.accent)
-            fill.setAlphaF(.10+.10*max(0., 1-age/FADE))
+    def paintEvent(self, _):
+        p, t, painter = self.p, self.position, QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        numbers, pills = 24., 40. if h >= 220 else 34.
+        opened = 44.                                   # the open strings, left of the nut
+        nut, right, top = GUTTER+opened, w-20., 2.
+        board_h = min(STRINGS*66., h-top-numbers-pills)
+        row = board_h/STRINGS
+        # Frets get narrower up the neck, as on a guitar.
+        widths = [1.32-.62*i/(FRETS-2) for i in range(FRETS-1)]
+        unit = (right-nut)/sum(widths)
+        wires = [nut]
+        for width in widths:
+            wires.append(wires[-1]+width*unit)
+        x = lambda f: (wires[f-1]+wires[f])/2 if f else GUTTER+opened/2
+        y = lambda s: top+(STRINGS-1-s+.5)*row
+        shape, after, lit_key, held = self._at(t)
+        sounding = {n.lane: n for n in self.score.between(t, t+1e-6) if n.start <= t < n.end}
+        self._neck(painter, QRectF(nut, top, right-nut, board_h), wires, x, row)
+        if shape is None:                              # 通用模式: every string at this fret
+            fret = next(iter(held))
             painter.setPen(Qt.NoPen)
-            painter.setBrush(fill)
-            painter.drawRoundedRect(band, 7, 7)
+            painter.setBrush(QColor(mix(p.board, p.text, .14)))
+            half = (wires[fret]-wires[fret-1])/2-2 if fret else opened/2-3
+            painter.drawRoundedRect(QRectF(x(fret)-half, top, 2*half, board_h), 6, 6)
 
-        ringing = {n.lane for n in sounding}
-        for s in range(STRINGS):
-            colour = QColor(p.notes[s % len(p.notes)]) if s in ringing else QColor(mix(p.text2, p.sunken, .3))
-            painter.setPen(QPen(colour, 1.1+(STRINGS-1-s)*.32+(1 if s in ringing else 0)))
-            painter.drawLine(QPointF(gutter+col*.15, y(s)), QPointF(right, y(s)))
-        radius = min(col, row)*.38
-        label_font = font(max(7.5, radius*.7), QFont.DemiBold)
-
-        # What changes at the next step.
-        if after is not None:
-            painter.setPen(QPen(QColor(p.accent), 1.5, Qt.DashLine))
-            painter.setBrush(Qt.NoBrush)
-            for s, f in enumerate(after):
-                if f > 0 and (shape is None or shape[s] != f):
-                    painter.drawEllipse(QPointF(x(f), y(s)), radius+1, radius+1)
-
-        # 曲谱模式: the whole shape; an open string's ring, an unused string's cross.
-        painter.setFont(label_font)
-        for s, f in enumerate(shape or ()):
-            centre = QPointF(x(max(f, 0)), y(s))
-            if f > 0:
-                painter.setBrush(QColor(mix(p.surface, p.accent, .14)))
-                painter.setPen(QPen(QColor(p.accent), 1.8))
-                painter.drawEllipse(centre, radius, radius)
-                painter.setPen(QColor(p.accent))
-                painter.drawText(QRectF(centre.x()-radius, centre.y()-radius, 2*radius, 2*radius), Qt.AlignCenter, str(f))
-            elif f == 0:
-                painter.setBrush(QColor(p.surface))
-                painter.setPen(QPen(QColor(p.accent), 1.8))
-                painter.drawEllipse(centre, radius*.6, radius*.6)
-            else:
-                painter.setPen(QPen(QColor(p.text2), 1.6))
-                r = radius*.42
-                painter.drawLine(QPointF(centre.x()-r, centre.y()-r), QPointF(centre.x()+r, centre.y()+r))
-                painter.drawLine(QPointF(centre.x()-r, centre.y()+r), QPointF(centre.x()+r, centre.y()-r))
-
-        # The notes sounding now, on top.
-        for n in sounding:
-            colour = p.notes[n.lane % len(p.notes)]
-            centre = QPointF(x(n.fret), y(n.lane))
-            fresh = max(0., 1-(t-n.start)/FADE)
-            if fresh:
-                halo = QColor(colour)
-                painter.setPen(Qt.NoPen)
-                for spread, alpha in ((7, .12), (4, .22)):
-                    halo.setAlphaF(alpha*fresh)
-                    painter.setBrush(halo)
-                    painter.drawEllipse(centre, radius+spread, radius+spread)
-            painter.setBrush(QColor(colour))
-            painter.setPen(QPen(QColor(mix(colour, '#000000', .2)), 1))
-            painter.drawEllipse(centre, radius, radius)
-            painter.setPen(QColor(readable_on(colour, p)))
-            painter.drawText(QRectF(centre.x()-radius, centre.y()-radius, 2*radius, 2*radius), Qt.AlignCenter,
-                             str(n.fret))
-        for n in cuts:
-            mark = QColor(CUT[p.dark])
-            mark.setAlphaF(max(0., 1-(t-n.end)/CROSS))
-            pen = QPen(mark, 2.6)
-            pen.setCapStyle(Qt.RoundCap)
-            painter.setPen(pen)
-            c, r = QPointF(x(n.fret), y(n.lane)), radius*.7
-            painter.drawLine(QPointF(c.x()-r, c.y()-r), QPointF(c.x()+r, c.y()+r))
-            painter.drawLine(QPointF(c.x()-r, c.y()+r), QPointF(c.x()+r, c.y()-r))
-
-        # The step (or fret) above the hand.
-        painter.setFont(font(9.5, QFont.DemiBold))
-        width = painter.fontMetrics().horizontalAdvance(text)+24
-        middle = (x(span[0])+x(span[1]))/2 if span else x(0)
-        tag = QRectF(min(max(gutter, middle-width/2), right-width), 2, width, badge-10)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.accent))
-        painter.drawRoundedRect(tag, tag.height()/2, tag.height()/2)
-        painter.setPen(QColor(p.on_accent))
-        painter.drawText(tag, Qt.AlignCenter, text)
-
-        lit = {n.lane: t-n.start for n in sounding if t-n.start <= FADE}
-        key_h = min(row*.8, 34.)
+        key_h = min(row*.76, 32.)
         for s, key in enumerate(SNOW_DAY.string_keys):
-            self._letter_key(painter, QRectF(8, y(s)-key_h/2, key_w, key_h), key, s, lit.get(s))
+            colour = p.notes[s]
+            on = s in sounding
+            painter.setPen(QPen(QColor(colour if on else mix(colour, p.board, .4)), 2.6 if on else 1.+(STRINGS-1-s)*.22))
+            painter.drawLine(QPointF(GUTTER, y(s)), QPointF(right, y(s)))
+            box = QRectF(20, y(s)-key_h/2, 40, key_h)
+            if on:
+                draw_key(painter, box, key.upper(), p, mix(colour, '#000000', .35), colour, readable_on(colour))
+            else:
+                draw_key(painter, box, key.upper(), p, colour)
 
-        base = top+board_h+6
+        radius = min(15., row*.34, min(widths)*unit*.48)
+        numerals = font(max(7.5, radius*.68), QFont.DemiBold)
+        painter.setFont(numerals)
+        for s, f in enumerate(after or ()):            # what changes at the next step
+            if f >= 0 and (shape is None or shape[s] != f):
+                self._finger(painter, x(f), y(s), radius, f, p.text2, dashed=True)
+        for s, f in enumerate(shape or ()):
+            if f >= 0:
+                self._finger(painter, x(f), y(s), radius, f, p.text)
+        for lane, n in sounding.items():
+            colour = p.notes[lane]
+            box = QRectF(x(n.fret)-radius, y(lane)-radius, 2*radius, 2*radius)
+            draw_ring(painter, box, radius, p, p.board, width=2.4, gap=2.)
+            painter.setBrush(QColor(colour))
+            painter.drawEllipse(box)
+            painter.setPen(QColor(readable_on(colour)))
+            painter.drawText(box, Qt.AlignCenter, str(n.fret))
+        for n in self.score.between(t-CROSS, t+1e-6):
+            if n.cut is not None and n.end <= t < n.end+CROSS:
+                # On the corner of a finger there, so that its fret stays readable.
+                now = sounding[n.lane].fret if n.lane in sounding else None
+                beside = radius if n.fret in (now, *(frets[n.lane] for frets in (shape, after) if frets)) else 0
+                self._cut(painter, x(n.fret)+beside, y(n.lane)-beside, 5., 1-(t-n.end)/CROSS)
+
         for f in range(FRETS):
-            painter.setFont(font(8.5, QFont.DemiBold if f in held else QFont.Normal))
-            painter.setPen(QColor(p.accent if f in held else p.text2))
-            painter.drawText(QRectF(x(f)-col/2, base, col, 16), Qt.AlignCenter, str(f))
+            painter.setFont(font(9, QFont.DemiBold if f in held else QFont.Normal))
+            painter.setPen(QColor(p.text if f in held else p.text2))
+            painter.drawText(QRectF(x(f)-20, top+board_h+3, 40, 18), Qt.AlignCenter, str(f))
+        self._keys(painter, top+board_h+numbers+4, pills-10, lit_key, t)
 
-        # Z / X move a step; '.' mutes when a performance stops.
-        line = QRectF(0, base+numbers, 0, pills-6)
-        subs = ((tr('view.previous_step'), tr('view.next_step')) if self.steps else (tr('view.down'), tr('view.up')))
-        left = nut
-        for key, sub in zip((SNOW_DAY.previous_key, SNOW_DAY.next_key), subs):
-            left += self._pill(painter, QPointF(left, line.top()), line.height(), key, sub, key == lit_key)+8
-        width = self._pill_width(painter, SNOW_DAY.mute_key, tr('view.mute'))
-        self._pill(painter, QPointF(right-width, line.top()), line.height(), SNOW_DAY.mute_key, tr('view.mute'), False)
-        slaps = [c.start for c in self.score.crosses if c.played]
-        if slaps:            # ',' plays the X's of a guitar tab
-            left = right-width-8-self._pill_width(painter, SNOW_DAY.slap_key, tr('view.slap'))
-            self._pill(painter, QPointF(left, line.top()), line.height(), SNOW_DAY.slap_key, tr('view.slap'),
-                       bisect_right(slaps, t+1e-6) > bisect_right(slaps, t-FADE))
+    def _finger(self, painter, x, y, radius, fret, ink, dashed=False):
+        pen = QPen(QColor(ink), 1.6 if dashed else 2.)
+        if dashed:
+            pen.setDashPattern([2.4, 1.8])
+        painter.setPen(pen)
+        painter.setBrush(QColor(self.p.board))
+        painter.drawEllipse(QPointF(x, y), radius, radius)
+        painter.drawText(QRectF(x-radius, y-radius, 2*radius, 2*radius), Qt.AlignCenter, str(fret))
 
-    def _pill_width(self, painter, key, sub):
-        painter.setFont(font(9, QFont.DemiBold))
-        width = painter.fontMetrics().horizontalAdvance(key.upper())
-        painter.setFont(font(9))
-        return width+painter.fontMetrics().horizontalAdvance(sub)+30
-
-    def _pill(self, painter, at, height, key, sub, lit):
-        """A key and what it does, on one line; returns its width."""
-        p = self.p
-        width = self._pill_width(painter, key, sub)
-        box = QRectF(at.x(), at.y(), width, height)
-        painter.setPen(QPen(QColor(p.accent if lit else p.border), 1))
-        painter.setBrush(QColor(p.accent if lit else p.surface))
-        painter.drawRoundedRect(box, 7, 7)
-        painter.setFont(font(9, QFont.DemiBold))
-        painter.setPen(QColor(p.on_accent if lit else p.text))
-        key_w = painter.fontMetrics().horizontalAdvance(key.upper())
-        painter.drawText(QRectF(box.left()+11, box.top(), key_w+2, height), Qt.AlignVCenter, key.upper())
-        painter.setFont(font(9))
-        painter.setPen(QColor(p.on_accent if lit else p.text2))
-        painter.drawText(QRectF(box.left()+19+key_w, box.top(), width, height), Qt.AlignVCenter, sub)
-        return width
-
-    def _neck(self, painter, nut, right, top, board_h, row, col, gutter, x):
-        p = self.p
-        painter.setPen(QPen(QColor(p.border), 1))
-        painter.setBrush(QColor(p.sunken))
-        painter.drawRoundedRect(QRectF(nut, top, right-nut, board_h), 6, 6)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(mix(p.border, p.text2, .25)))
-        dot = min(col, row)*.13
-        middle = top+board_h/2
-        for k in (3, 5, 7, 9, 15, 17, 19, 21):
-            painter.drawEllipse(QPointF(x(k), middle), dot, dot)
-        for dy in (-row, row):
-            painter.drawEllipse(QPointF(x(12), middle+dy), dot, dot)
-        painter.setPen(QPen(QColor(mix(p.border, p.text2, .2)), 1.3))
-        for k in range(2, FRETS+1):
-            wire = gutter+k*col
-            painter.drawLine(QPointF(wire, top+1), QPointF(wire, top+board_h-1))
-        pen = QPen(QColor(p.text2), 4)
+    def _cut(self, painter, x, y, r, strength):
+        mark = QColor(CUT[self.p.dark])
+        mark.setAlphaF(strength)
+        pen = QPen(mark, 2.6)
         pen.setCapStyle(Qt.RoundCap)
         painter.setPen(pen)
-        painter.drawLine(QPointF(nut, top+1), QPointF(nut, top+board_h-1))
+        painter.drawLine(QPointF(x-r, y-r), QPointF(x+r, y+r))
+        painter.drawLine(QPointF(x-r, y+r), QPointF(x+r, y-r))
 
-    def _letter_key(self, painter, rect, key, lane, age):
+    def _neck(self, painter, box, wires, x, row):
         p = self.p
-        colour = p.notes[lane % len(p.notes)]
-        strength = 0. if age is None else max(0., 1-age/FADE)
-        tint = keyboardview.IDLE_TINT+(keyboardview.peak_tint(p)-keyboardview.IDLE_TINT)*strength
-        self._face(painter, rect, mix(p.surface, colour, tint), mix(mix(p.border, colour, .5), colour, strength),
-                   glow=colour, glow_strength=strength)
-        self._labels(painter, rect, key, '', p.text, p.text2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(p.board))
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setBrush(QColor(p.line))
+        middle = box.center().y()
+        for f in (3, 5, 7, 9, 15, 17, 19, 21):
+            painter.drawEllipse(QPointF(x(f), middle), 4, 4)
+        for dy in (-row, row):
+            painter.drawEllipse(QPointF(x(12), middle+dy), 4, 4)
+        painter.setPen(QPen(QColor(p.line), 1))
+        for wire in wires[1:-1]:
+            painter.drawLine(QPointF(wire, box.top()), QPointF(wire, box.bottom()))
+        painter.fillRect(QRectF(wires[0]-2, box.top(), 4, box.height()), QColor(p.text2))
+
+    def _keys(self, painter, top, height, lit_key, t):
+        """The other keys the player presses, and what each does."""
+        slaps = [c.start for c in self.score.crosses if c.played]
+        step = ('view.previous_step', 'view.next_step') if self.steps else ('view.down', 'view.up')
+        items = [(SNOW_DAY.previous_key, step[0], lit_key == SNOW_DAY.previous_key),
+                 (SNOW_DAY.next_key, step[1], lit_key == SNOW_DAY.next_key), (SNOW_DAY.mute_key, 'view.mute', False)]
+        if slaps:            # ',' plays the X's of a guitar tab
+            items.append((SNOW_DAY.slap_key, 'view.slap', bisect_right(slaps, t+1e-6) > bisect_right(slaps, t-FADE)))
+        p, left = self.p, float(GUTTER)
+        size = min(24., height)
+        for key, text, lit in items:
+            draw_key(painter, QRectF(left, top, 24, size), key.upper(), p, *((p.edge, p.accent, p.on_accent) if lit else ()), size=9)
+            painter.setFont(font(9))
+            painter.setPen(QColor(p.text2))
+            width = painter.fontMetrics().horizontalAdvance(tr(text))
+            painter.drawText(QRectF(left+31, top, width+4, size), Qt.AlignVCenter, tr(text))
+            left += 31+width+18
 
 
 class TabView(DetailView):
-    GUTTER = 76      # string keys and open-string notes
-    TRACK = 30       # the steps, above the strings
+    GUTTER = 84      # string keys and open-string notes
+    TRACK = 34       # the steps, above the strings
 
     def __init__(self, palette, parent=None):
         super().__init__(palette, parent)
@@ -472,50 +400,38 @@ class TabView(DetailView):
         return self._plot().width()/120
 
     def _y(self, plot, s):
-        top = plot.top()+self.TRACK+8
+        top = plot.top()+self.TRACK
         step = (plot.bottom()-top)/STRINGS
         return top+(STRINGS-1-s+.5)*step, step
 
-    def paintEvent(self, _):
+    def _draw_ground(self, painter, plot):
         p = self.p
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        plot = self._plot()
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.sunken))
-        painter.drawRoundedRect(QRectF(plot.left()-4, plot.top()-4, plot.width()+8, plot.height()+8), 8, 8)
-        score = self.keys_score
-        if not score.notes:
-            painter.setPen(QColor(p.text2))
-            painter.setFont(font(10.5))
-            painter.drawText(plot, Qt.AlignCenter, tr('view.empty'))
-            return
-        left, right = self.time_window()
-        span = right-left
+        painter.setBrush(QColor(p.band))
+        for s in range(1, STRINGS, 2):
+            y, step = self._y(plot, s)
+            painter.drawRect(QRectF(plot.left(), y-step/2, plot.width(), step))
+
+    def _draw_score(self, painter, plot, left, span):
+        p, now, right = self.p, self.position, left+span
         X = lambda v: self._x(v, left, span, plot)
-        self._draw_time_grid(painter, plot, left, span)
-        painter.save()
-        painter.setClipRect(plot.adjusted(-2, -2, 2, 2))
         self._draw_positions(painter, plot, left, right, X)
-        painter.setPen(QPen(QColor(p.border), 1))
         for s in range(STRINGS):
             y, _ = self._y(plot, s)
+            painter.setPen(QPen(QColor(p.line), 1))
             painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-        notes = score.between(left-SNOW_DAY.sound_length, right)
-        chip_h = min(self._y(plot, 0)[1]*.62, 24.)
+        notes = self.keys_score.between(left-SNOW_DAY.sound_length, right)
+        chip_h = min(self._y(plot, 0)[1]*.62, 26.)
         for n in notes:
             y, _ = self._y(plot, n.lane)
-            done = n.start < self.position-1e-6
-            colour = p.notes[n.lane % len(p.notes)]
-            ink = QColor(mix(colour, p.sunken, .55) if done else colour)
-            ink.setAlphaF(.6)
+            colour = p.notes[n.lane]
             painter.setPen(Qt.NoPen)
-            painter.setBrush(ink)
+            painter.setBrush(QColor(p.gone(colour) if n.end <= now else mix(colour, p.stage, .35)))
             painter.drawRoundedRect(QRectF(X(n.start), y-3, max(2., X(n.end)-X(n.start)), 6), 3, 3)
             if n.cut is not None:
                 # Above the string: the next note on it already sounds on the line.
                 mark = QColor(CUT[p.dark])
-                mark.setAlphaF(.7 if done else 1.)
+                mark.setAlphaF(.6 if n.end <= now else 1.)
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QPen(mark, 1.4, Qt.DashLine))
                 painter.drawRoundedRect(QRectF(X(n.end), y-chip_h/2-10, max(3., X(n.cut)-X(n.end)), 7), 3, 3)
@@ -523,77 +439,63 @@ class TabView(DetailView):
         metrics = painter.fontMetrics()
         for n in notes:
             y, _ = self._y(plot, n.lane)
-            colour = p.notes[n.lane % len(p.notes)]
-            fill = mix(colour, p.sunken, .55) if n.start < self.position-1e-6 else colour
+            colour = p.notes[n.lane]
+            past = n.end <= now
+            fill = p.gone(colour) if past else colour
             text = str(n.fret)
             needed = metrics.horizontalAdvance(text)+10
             starts = self._lane_starts.get(n.lane, ())
             i = bisect_right(starts, n.start+1e-6)
             room = X(starts[i])-X(n.start)-2 if i < len(starts) else math.inf
             chip = QRectF(X(n.start), y-chip_h/2, max(4., min(max(22., needed), room)), chip_h)
+            radius = min(5., chip_h/2, chip.width()/2)
+            if n.start <= now < n.end:
+                draw_ring(painter, chip, radius, p, p.stage)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(chip, min(5., chip_h/2), min(5., chip_h/2))
+            painter.drawRoundedRect(chip, radius, radius)
             if chip.width() >= needed-2:
-                painter.setPen(QColor(readable_on(fill, p)))
+                painter.setPen(QColor(p.text2 if past else readable_on(fill)))
                 painter.drawText(chip, Qt.AlignCenter, text)
-        for c in score.crosses:
+        for c in self.keys_score.crosses:
             if left <= c.start < right:
                 draw_cross(painter, X(c.start)+5, self._y(plot, c.string)[0], 5,
-                           mix(p.text, p.sunken, .55) if c.start < self.position-1e-6 else p.text, c.played)
-        painter.restore()
-        self._draw_gutter(painter, plot)
-        x = X(self.position)
-        painter.setPen(QPen(QColor(p.accent), 2))
-        painter.drawLine(QPointF(x, plot.top()-4), QPointF(x, plot.bottom()+4))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.accent))
-        painter.drawPolygon(QPolygonF([QPointF(x-5, plot.top()-6), QPointF(x+5, plot.top()-6), QPointF(x, plot.top())]))
+                           p.faint if c.start < now-1e-6 else p.text, c.played)
 
     def _draw_positions(self, painter, plot, left, right, X):
-        """One block per step: 曲谱模式 names its chord, the current one in the accent
-        colour; 通用模式 shows the fret, higher frets darker."""
+        """One block per step: 曲谱模式 names its chord, 通用模式 its fret; the current one is
+        raised."""
         p = self.p
         track = QRectF(plot.left(), plot.top(), plot.width(), self.TRACK)
-        painter.setFont(font(8.5, QFont.DemiBold))
         if self.steps:
-            blocks = [(start, name if is_chord(name) else '') for start, _, name, _ in self.steps]
-            now = step_at(self.steps, self.position)
+            blocks = [(start, name.replace('#', '♯') if is_chord(name) else str(step+1)) for start, _, name, step in self.steps]
         else:
             blocks = [(start, str(fret)) for start, fret in self.moves]
-            now = None
+        now = step_at(blocks, self.position)
         for i, (start, text) in enumerate(blocks):
             end = blocks[i+1][0] if i+1 < len(blocks) else self.keys_score.duration
             if end < left or start > right:
                 continue
-            block = QRectF(X(start)+1, track.top()+3, max(2., X(end)-X(start)-2), track.height()-6)
-            if now is None:
-                fill = mix(p.surface, p.accent, .12+.5*self.moves[i][1]/(FRETS-1))
-            else:
-                fill = p.accent if i == now else mix(p.surface, p.accent, .14 if i % 2 else .26)
+            block = QRectF(X(start)+1, track.top()+5, max(2., X(end)-X(start)-2), track.height()-10)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(fill))
+            painter.setBrush(QColor(p.text if i == now else p.outside))
             painter.drawRoundedRect(block, 4, 4)
             shown = block.intersected(track)
-            if text and shown.width() >= painter.fontMetrics().horizontalAdvance(text)+6:
-                painter.setPen(QColor(p.on_accent if i == now else readable_on(fill, p)))
+            painter.setFont(font(8.5, QFont.DemiBold))
+            if shown.width() >= painter.fontMetrics().horizontalAdvance(text)+6:
+                painter.setPen(QColor(p.chrome if i == now else p.text2))
                 painter.drawText(shown, Qt.AlignCenter, text)
 
-    def _draw_gutter(self, painter, plot):
+    def _draw_labels(self, painter, plot):
         p = self.p
         painter.setFont(font(9))
         painter.setPen(QColor(p.text2))
-        painter.drawText(QRectF(4, plot.top(), self.GUTTER-12, self.TRACK), Qt.AlignRight | Qt.AlignVCenter,
+        painter.drawText(QRectF(4, plot.top(), self.GUTTER-14, self.TRACK), Qt.AlignRight | Qt.AlignVCenter,
                          tr('view.track_song' if self.steps else 'view.track'))
         for s, key in enumerate(SNOW_DAY.string_keys):
-            y, _ = self._y(plot, s)
-            box = QRectF(8, y-11, 26, 22)
-            painter.setPen(QPen(QColor(p.border), 1))
-            painter.setBrush(QColor(p.surface))
-            painter.drawRoundedRect(box, 5, 5)
-            painter.setFont(font(9, QFont.DemiBold))
-            painter.setPen(QColor(p.text))
-            painter.drawText(box, Qt.AlignCenter, key.upper())
+            y, step = self._y(plot, s)
+            size = min(26., step*.8)
+            draw_key(painter, QRectF(16, y-size/2, 28, size), key.upper(), p, p.notes[s], size=9.5)
             painter.setFont(font(8.5))
             painter.setPen(QColor(p.text2))
-            painter.drawText(QRectF(38, y-10, self.GUTTER-42, 20), Qt.AlignVCenter, note_name(self.tuning[s]))
+            painter.drawText(QRectF(50, y-10, self.GUTTER-52, 20), Qt.AlignVCenter, note_name(self.tuning[s]))

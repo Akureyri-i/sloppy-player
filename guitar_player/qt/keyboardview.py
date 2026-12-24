@@ -15,8 +15,9 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from ..i18n import tr
 from ..model import FRET_KEYS, STRING_KEYS, TUNING
 from ..visual import VisualScore
-from .scoreview import font, note_name
+from .scoreview import note_name
 from .theme import contrast, mix
+from .widgets import font
 
 FADE = .35   # seconds a string press stays visible
 ROWS = (
@@ -41,7 +42,7 @@ def peak_tint(p):
     if p.name not in _peaks:
         steps = [t/100 for t in range(int(IDLE_TINT*100), 81)]
         _peaks[p.name] = max(t for t in steps if all(
-            contrast(p.text, mix(p.surface, c, t)) >= 4.5 and contrast(p.text2, mix(p.surface, c, t)) >= 3
+            contrast(p.text, mix(p.raised, c, t)) >= 4.5 and contrast(p.text2, mix(p.raised, c, t)) >= 3
             for c in p.notes))
     return _peaks[p.name]
 
@@ -53,7 +54,7 @@ class KeyboardView(QWidget):
         self.score = VisualScore()
         self.tuning = TUNING
         self.position = 0.
-        self.setMinimumHeight(180)
+        self.setMinimumHeight(150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def set_palette(self, palette):
@@ -65,8 +66,9 @@ class KeyboardView(QWidget):
         self.update()
 
     def set_position(self, position):
-        self.position = position
-        self.update()
+        if position != self.position:
+            self.position = position
+            self.update()
 
     def _state(self):
         """Latched fret, its age, and recent string presses with their age."""
@@ -87,13 +89,9 @@ class KeyboardView(QWidget):
         return fret, fret_age, strings
 
     def paintEvent(self, _):
-        p = self.p
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         area = QRectF(0, 0, self.width(), self.height())
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.sunken))
-        painter.drawRoundedRect(area, 8, 8)
         unit = min((area.width()-48)/WIDTH_UNITS, (area.height()-40)/len(ROWS)/1.2)
         # Taller than wide when there is room: the letter and its fret/note label both fit.
         row_h = min(unit*1.35, (area.height()-40)/len(ROWS))
@@ -151,8 +149,7 @@ class KeyboardView(QWidget):
 
     def _idle_key(self, painter, rect, key):
         p = self.p
-        faint = QColor(p.border)
-        painter.setPen(QPen(faint, 1))
+        painter.setPen(QPen(QColor(p.line), 1))
         painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(rect, rect.height()*.16, rect.height()*.16)
         if key:
@@ -165,7 +162,7 @@ class KeyboardView(QWidget):
     def _fret_key(self, painter, rect, key, fret, age):
         p = self.p
         if age is None:
-            self._face(painter, rect, p.surface, p.border)
+            self._face(painter, rect, p.raised, p.line)
             self._labels(painter, rect, key, tr('view.fret', fret=fret), p.text, p.text2)
             return
         # The latched fret keeps the accent; a fresh selection glows brighter.
@@ -179,8 +176,8 @@ class KeyboardView(QWidget):
         sub = note_name(self.tuning[lane])
         strength = 0. if age is None else max(0., 1-age/FADE)
         # Fill, border and glow fade on one curve; the text keeps its colour.
-        fill = mix(p.surface, colour, IDLE_TINT+(peak_tint(p)-IDLE_TINT)*strength)
-        border = mix(mix(p.border, colour, .5), colour, strength)
+        fill = mix(p.raised, colour, IDLE_TINT+(peak_tint(p)-IDLE_TINT)*strength)
+        border = mix(mix(p.line, colour, .5), colour, strength)
         self._face(painter, rect, fill, border, glow=colour, glow_strength=strength)
         if strength:
             # A solid lane-coloured edge keeps the press vivid on dark palettes.

@@ -11,6 +11,7 @@ from guitar_player import guitarize, harmony
 from guitar_player.arrange import arrange
 from guitar_player.i18n import tr
 from guitar_player.model import MENU_MODES, Config
+from guitar_player.music_model import ModelUnavailable
 from guitar_player.prefs import Preferences
 from guitar_player.roles import onset_groups
 from tests.test_core import note, song, validate
@@ -64,9 +65,9 @@ class LineTests(unittest.TestCase):
 
     def test_placements_need_distinct_strings_within_the_span(self):
         tuning = Config().tuning
-        self.assertTrue(guitarize.placements([60, 64, 67], tuning))
-        self.assertFalse(guitarize.placements([41, 84], tuning))              # 3+ octaves apart: no hand shape
-        self.assertFalse(guitarize.placements([60]*7, tuning))
+        self.assertTrue(guitarize.placements((60, 64, 67), tuning))
+        self.assertFalse(guitarize.placements((41, 84), tuning))              # 3+ octaves apart: no hand shape
+        self.assertFalse(guitarize.placements((60,)*7, tuning))
 
     def test_simplify_lowers_the_texture_limits(self):
         k0, b0 = guitarize.texture_limits(Config(simplify=0.))
@@ -76,13 +77,9 @@ class LineTests(unittest.TestCase):
 
 
 class ModeTests(unittest.TestCase):
-    def test_cached_features_without_pytorch_fall_back_to_the_rule(self):
+    def test_without_a_working_model_the_rule_finds_the_melody(self):
         s = song([note(i*2+j, p, i*.5) for i in range(8) for j, p in enumerate((48+i % 3, 72+i % 4))])
-
-        def no_torch(*_):
-            raise ImportError("No module named 'torch'")
-        features = lambda song_, notes: (mock.Mock(ids=np.array([n.id for n in notes])), np.zeros((len(notes), 768), np.float32), {})
-        with mock.patch.object(guitarize, 'get_features', features), mock.patch.object(guitarize, 'predict_roles', no_torch):
+        with mock.patch.object(guitarize, 'read_score', side_effect=ModelUnavailable('no model')):
             _, backend = guitarize.role_probabilities(s, s.notes)
         self.assertEqual(backend, 'rule')
 

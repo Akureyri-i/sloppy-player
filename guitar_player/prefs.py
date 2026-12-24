@@ -7,13 +7,14 @@ import os
 from pathlib import Path
 import tempfile
 
-from .model import OLD_MODES, Config
+from .model import GAMES, OLD_MODES, Config
 
-UI_KEYS = ('theme', 'view', 'source', 'guard', 'hotkeys', 'timbre', 'timbre_path', 'timbre_preset', 'language',
-           'game', 'snow_view', 'snow_setup', 'snow_style', 'song_setup')
-# Settings saved by earlier development builds stored themes and views by their Chinese names.
-OLD_UI = {'theme': {'霜白': 'frost', '宣纸': 'paper', '夜幕': 'night', '琥珀': 'amber', '霓虹': 'neon'},
-          'view': {'音符': 'notes', '按键': 'keys', '键盘': 'keyboard'}}
+UI_KEYS = ('colours', 'view', 'source', 'guard', 'hotkeys', 'timbre', 'timbre_path', 'timbre_preset', 'language',
+           'game', 'snow_view', 'snow_setup', 'snow_style', 'song_setup', 'floating', 'floating_at', 'window', 'folder')
+# How keys are sent, for every song: about the player's game and computer, not about a piece.
+KEY_FIELDS = ('hold', 'gap', 'max_delay', 'repeat_interval', 'end_guard')
+# Settings saved by earlier development builds stored views by their Chinese names.
+OLD_UI = {'view': {'音符': 'notes', '按键': 'keys', '键盘': 'keyboard'}}
 
 
 def file_hash(path):
@@ -73,6 +74,20 @@ class Preferences:
         data = self.load()
         data['__ui__'] = {key:value for key,value in settings.items()
                           if key in UI_KEYS and isinstance(value,str)}
+        self._write(data)
+
+    def get_keys(self, game):
+        """Config fields that apply to every song (KEY_FIELDS), and the game's pitch correction."""
+        entry = self.load().get('__keys__', {})
+        values = {name: entry.get(name, getattr(Config(), name)) for name in KEY_FIELDS}
+        values['tuning_offset'] = entry.get('tuning_offset', {}).get(game, 0)
+        return values
+
+    def save_keys(self, config):
+        data = self.load()
+        tuning = data.get('__keys__', {}).get('tuning_offset', {})
+        data['__keys__'] = {**{name: getattr(config, name) for name in KEY_FIELDS},
+                            'tuning_offset': {**{game: tuning.get(game, 0) for game in GAMES}, config.game: config.tuning_offset}}
         self._write(data)
 
     def get_volumes(self):

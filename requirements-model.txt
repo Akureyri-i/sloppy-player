@@ -1,2 +1,0 @@
-# Runs the model: ONNX Runtime on the CPU (tools/setup_model.py --install also creates encoder.onnx).
-onnxruntime==1.31.0

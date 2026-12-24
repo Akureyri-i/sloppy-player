@@ -87,7 +87,7 @@ class SongCodeTests(unittest.TestCase):
         _, code, _ = self.arranged(strummed_piece())
         library = json.loads(code)
         library['songs'][0]['sequence'].reverse()
-        with self.assertRaisesRegex(ValueError, '在游戏里改过'):
+        with self.assertRaisesRegex(ValueError, '在游戏中被修改过'):
             songcode.read(json.dumps(library))
         library['songs'][0]['presets'] = [p for p in library['songs'][0]['presets'] if not p['name'].startswith(songcode.NAME)]
         with self.assertRaisesRegex(ValueError, '没有演奏数据'):

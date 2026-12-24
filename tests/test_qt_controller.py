@@ -12,8 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
 
 from guitar_player.arrange import arrange
 from guitar_player.i18n import tr
@@ -26,6 +27,8 @@ from guitar_player.qt.controller import Controller
 from guitar_player.qt.panel import KEYBOARD, ORIGINAL
 from guitar_player.qt.scoreview import KEYS, NOTES
 from guitar_player.qt.snowview import BOARD, TAB
+from guitar_player.qt.theme import palette
+from guitar_player.qt.window import DESERT, EMPTY, SNOW, speed_at, step_of
 from tests.test_core import note, song
 
 
@@ -80,6 +83,8 @@ class ControllerTest(unittest.TestCase):
     def tearDown(self):
         self.c.close()
         self.c.window.deleteLater()
+        # Now, not at the next event loop: every later style sheet would restyle it too.
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
         controller_module.COUNTDOWN = self._countdown
         self.folder.cleanup()
 
@@ -116,7 +121,8 @@ class ControllerTest(unittest.TestCase):
             self.pump(.05)
         self.assertEqual(self.c.arrangement.song.path, str(path))
         self.assertEqual(self.c.window.title.full, 'tiny')
-        self.assertEqual(self.c.window.status.text(), '就绪')
+        self.assertEqual(self.c.window.status.full, tr('status.ready'))
+        self.assertEqual(self.c.window.subtitle.text(), '1 条音轨 · 0:01')
         self.assertTrue(self.c.window.play_button.isEnabled())
 
     def test_simplify_tip_follows_the_mode(self):
@@ -125,7 +131,7 @@ class ControllerTest(unittest.TestCase):
         self.assertIn('50%', self.c.window.simplify_slider.toolTip())
         self.c.config = replace(self.c.config, mode='auto')
         self.c._apply_config_to_ui()
-        self.assertIn('每个起音都保留', self.c.window.simplify_slider.toolTip())
+        self.assertIn('每个起音都会保留', self.c.window.simplify_slider.toolTip())
 
     def wait_until_idle(self, limit=10):
         end = time.perf_counter()+limit
@@ -164,56 +170,11 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.analysis_calls[-1], 12)
         self.assertEqual(self.c.arrangement.config.sources, ('0:0',))
 
-    def test_installing_the_model_analyses_the_song_again(self):
-        model = controller_module.music_model
-        self.c.song = self.high_piece()
-        self.c._analyzed = set()
-        self.c.rebuild()
-        self.wait_until_idle()
-        self.assertEqual(len(self.analysis_calls), 1)
-        self.c.open_settings()
-        s = self.c.settings
-        with patch.object(model, 'model_source', return_value=None):
-            self.c._show_model()
-            self.assertEqual(s.model_status.text(), '未安装')
-            self.assertFalse(s.model_download.isHidden())
-            self.assertTrue(s.model_remove.isHidden())
-            self.c._show_model((61, 244))
-            self.assertIn('25%', s.model_status.text())
-            self.assertFalse(s.model_cancel.isHidden())
-            self.assertTrue(s.model_download.isHidden())
-        with patch.object(model, 'model_source', return_value='user'), patch.object(model, 'preload'):
-            self.c._model_installed()
-            self.assertEqual(s.model_status.text(), '已安装')
-            self.assertFalse(s.model_remove.isHidden())
-            self.assertTrue(s.model_download.isHidden())
-            self.wait_until_idle()
-        self.assertEqual(len(self.analysis_calls), 2)
-
-    def test_the_hint_opens_the_model_setting(self):
-        model = controller_module.music_model
-
-        def unavailable(*_, **__):
-            raise model.ModelUnavailable('not installed')
-        wide = song([note(i, 30+(i*7) % 66, i*.25) for i in range(24)])
-        with patch('guitar_player.joint.CACHE_ROOT', Path(self.folder.name)), patch('guitar_player.joint.get_features', unavailable):
-            a = arrange(wide, Config())
-        w = self.c.window
-        with patch.object(model, 'model_source', return_value=None):
-            self.c._arranged(a)
-            self.assertTrue(w.model_hint.isVisibleTo(w))
-            self.assertNotIn('模型未能加载', w.summary.text())
-        w.model_hint.clicked.emit()
-        self.assertEqual(self.c.settings.tabs.value(), 'arrangement')
-        with patch.object(model, 'model_source', return_value='user'):
-            self.c._arranged(a)
-            self.assertFalse(w.model_hint.isVisibleTo(w))
-
     def test_in_range_song_needs_no_analysis(self):
         self.c.rebuild()
         self.wait_until_idle()
         self.assertEqual(self.analysis_calls, [])
-        self.assertIn('按原样演奏', self.c.window.summary.text())
+        self.assertIn('按原谱演奏', self.c.window.summary.text())
 
     def test_stop_returns_to_the_beginning(self):
         self.c._seek(2.)
@@ -226,7 +187,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.c.window.panel.position, 0.)
         self.assertEqual(self.c.start, 0.)
         self.assertTrue(self.backend.press.called)
-        self.assertEqual(self.c.window.status.text(), '已停止')
+        self.assertEqual(self.c.window.status.full, '已停止')
 
     def test_end_of_piece_returns_to_the_beginning(self):
         short = song([note(i, 60+i, start=i*.1, duration=.1) for i in range(4)])
@@ -234,7 +195,7 @@ class ControllerTest(unittest.TestCase):
         self.c._seek(.2)
         self.c.play()
         self.pump(.9)
-        self.assertEqual(self.c.window.status.text(), '演奏结束')
+        self.assertEqual(self.c.window.status.full, '演奏已结束')
         self.assertEqual(self.c.window.panel.position, 0.)
 
     def test_pause_keeps_the_place(self):
@@ -258,9 +219,9 @@ class ControllerTest(unittest.TestCase):
         self.c._seek(5.)
         self.pump(.1)
         self.assertEqual(self.c.window.panel.position, 5.)
-        self.assertEqual(self.c.window.pause_button.toolTip(), '继续')
+        self.assertEqual(self.c.window.pause_button.text(), '继续')
         self.assertFalse(self.c.window.play_button.isEnabled())
-        self.assertEqual(self.c.window.status.text(), '已暂停，按 F2 继续')
+        self.assertEqual(self.c.window.status.full, '已暂停。按 F2 继续。')
         self.assertEqual(self.c.start, 0.)
         # Roblox in front (F2 in the game): continue at once from the new place.
         self.c.pause_resume()
@@ -291,7 +252,7 @@ class ControllerTest(unittest.TestCase):
         self.c.pause_resume()
         self.pump(.05)
         self.assertEqual(self.c.player.state.status, 'countdown')
-        self.assertIn('秒后继续', self.c.window.status.text())
+        self.assertIn('秒后继续', self.c.window.status.full)
         self.pump(.8)
         self.assertEqual(self.c.player.state.status, 'playing')
         self.assertGreater(self.c.window.panel.position, paused_at)
@@ -359,11 +320,11 @@ class ControllerTest(unittest.TestCase):
         self.assertFalse(any(s.isEnabled() for s in self.c.shortcuts))
         self.c.global_hotkeys = False
 
-    def test_theme_and_view_are_saved_to_the_given_file(self):
+    def test_colours_and_view_are_saved_to_the_given_file(self):
         self.c.window.panel.set_view(KEYBOARD)
-        self.c.set_theme('amber')
+        self.c.set_colours('amber')
         saved = self.c.preferences.get_ui()
-        self.assertEqual((saved['theme'], saved['view']), ('amber', KEYBOARD))
+        self.assertEqual((saved['colours'], saved['view']), ('amber', KEYBOARD))
         self.assertTrue(str(self.c.preferences.path).startswith(self.folder.name))
         self.assertNotIn(os.environ.get('APPDATA', '<none>'), str(self.c.preferences.path))
 
@@ -379,9 +340,9 @@ class ControllerTest(unittest.TestCase):
     def test_end_guard_switch_in_settings(self):
         self.c.open_settings()
         box = self.c.settings.end_guard
-        self.assertEqual(box.text(), '改善吞音现象（实验性）')
+        self.assertEqual(box.accessibleName(), '减少吞音')
         self.assertTrue(box.isChecked())
-        self.assertIn('改善吞音现象', self.c.settings.details.toPlainText())
+        self.assertIn('减少吞音', self.c.settings.details.toPlainText())
         box.setChecked(False)
         self.assertFalse(self.c.config.end_guard)
         self.c.settings.close()
@@ -432,7 +393,7 @@ class ControllerTest(unittest.TestCase):
             with patch.object(controller_module.QFileDialog, 'getSaveFileName', return_value=(str(target), '')):
                 getattr(self.c.window, 'export_'+kind).trigger()
             self.assertTrue(target.stat().st_size > 0)
-        self.assertIn('a.musicxml', self.c.window.status.text())
+        self.assertIn('a.musicxml', self.c.window.status.full)
 
     def wait_until_arranged(self):
         deadline = time.perf_counter()+20
@@ -444,24 +405,24 @@ class ControllerTest(unittest.TestCase):
         return [view for view, button in panel.view_switch.buttons.items() if not button.isHidden()]
 
     def test_switching_to_snowday_changes_colours_views_and_arrangement(self):
-        from guitar_player.qt.theme import PALETTES, SNOW
+        from guitar_player.qt.theme import PALETTES
         w = self.c.window
         w.panel.set_view(KEYBOARD)
         self.c.open_settings()
         self.c.set_game('snow_day')
         self.assertEqual(self.c.config.game, 'snow_day')
-        self.assertEqual(self.c.p.accent, SNOW['frost'][0])
+        self.assertEqual(self.c.p, PALETTES['snow'])
         self.assertEqual(w.game_switch.current, 'snow_day')
-        # Snowday's own page: the score panel and the song head moved onto it, the
-        # arrangement controls into the 调整 popup.
-        self.assertIs(w.pages.currentIndex(), 1)
-        for widget in (w.panel, w.head, w.song_card, w.strip):
+        # Snowday's own page: the score panel moved onto it, the arrangement controls into
+        # the 调整 popup.
+        self.assertEqual(w.pages.currentIndex(), SNOW)
+        for widget in (w.panel, w.song_bar, w.strip):
             self.assertTrue(w.pages.currentWidget().isAncestorOf(widget))
         self.assertTrue(w.popover.isAncestorOf(w.controls))
         self.assertFalse(w.export_sheet.isVisible())           # ml3czus sheets are Desert Bus only
         self.assertEqual(self.shown_views(w.panel), [BOARD, TAB, NOTES])
         self.assertEqual(w.panel.view(), BOARD)
-        self.assertTrue(self.c.settings.end_guard.isHidden())
+        self.assertTrue(self.c.settings.end_guard_row.isHidden())
         self.assertIsNotNone(self.c.snow_dialog)               # the import opens by itself the first time
         self.c.snow_dialog.close()
         self.wait_until_arranged()
@@ -469,20 +430,20 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.c.preferences.get_ui()['game'], 'snow_day')
 
         self.c.set_game('desert_bus')
-        self.assertEqual(self.c.p.accent, PALETTES['frost'].accent)
+        self.assertEqual(self.c.p, PALETTES['desert'])
         self.assertEqual(self.shown_views(w.panel), [NOTES, KEYS, KEYBOARD])
         self.assertEqual(w.panel.view(), KEYBOARD)             # each game keeps its own view
-        self.assertIs(w.pages.currentIndex(), 0)
-        for widget in (w.panel, w.head, w.controls):
+        self.assertEqual(w.pages.currentIndex(), DESERT)
+        for widget in (w.panel, w.controls):
             self.assertTrue(w.pages.currentWidget().isAncestorOf(widget))
         self.assertTrue(w.export_sheet.isVisible())
-        self.assertFalse(self.c.settings.end_guard.isHidden())
+        self.assertFalse(self.c.settings.end_guard_row.isHidden())
         self.c.set_game('snow_day')
         self.assertIsNone(self.c.snow_dialog)                  # only the first time
         self.c.settings.close()
 
     def test_game_and_views_are_remembered(self):
-        from guitar_player.qt.theme import SNOW
+        self.c.set_colours('frost')
         self.c.set_game('snow_day')
         self.c.snow_dialog.close()
         self.c.window.panel.set_view(TAB)
@@ -491,7 +452,7 @@ class ControllerTest(unittest.TestCase):
                            audio=FakeAudio(), global_hotkeys=False, focus_check=lambda: True, preload_model=False)
         self.addCleanup(lambda: (again.close(), again.window.deleteLater()))
         self.assertEqual((again.game, again.config.game), ('snow_day', 'snow_day'))
-        self.assertEqual(again.p.accent, SNOW['frost'][0])
+        self.assertEqual(again.p, palette('frost', 'snow_day'))
         self.assertEqual(again.window.panel.view(), TAB)
         self.assertIsNone(again.snow_dialog)
 
@@ -523,17 +484,17 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.c.snow_dialog.code, code)
         self.c.snow_dialog.close()
         self.assertIn(name.rsplit(' · ', 1)[1], w.song_name.text())
-        self.assertIn('步', w.song_meta.text())
+        self.assertEqual(w.song_status.full, tr('song.ready'))
         self.assertTrue(w.strip.steps)                          # the strip shows the song's steps
         self.assertTrue(w.export_song.isVisible())
         w.copy_button.click()
         self.assert_copied(code)
-        self.assertIn('已复制', w.song_status.text())
+        self.assertIn('已复制', w.song_status.full)
         self.assertEqual(self.c.preferences.get_song_codes(), {'digest': name})
         # The copied song is not this arrangement's: it has to be imported again.
         self.c.song_codes['digest'] = 'Earlier · 0000'
-        self.c._show_song_card()
-        self.assertIn('需要重新导入', w.song_status.text())
+        self.c._show_song_bar()
+        self.assertIn('请重新导入', w.song_status.full)
         self.assertEqual(w.copy_button.property('kind'), 'primary')
         self.c.set_snow_style('general')
         self.wait_until_arranged()
@@ -546,7 +507,8 @@ class ControllerTest(unittest.TestCase):
         from guitar_player import snowsong
         with patch.object(snowsong, 'MAX_STEPS', 2):
             self.song_mode()
-            self.assertIn('游戏中一首歌最多', self.c.window.song_status.text())
+            self.assertIn('游戏中每首歌曲的上限是 2 步', self.c.window.notice.text())
+            self.assertIn('改用通用方式', self.c.window.song_status.full)
         self.assertIsNone(self.c.song_code)
         self.assertTrue(self.c.window.copy_button.isHidden())
         self.assertFalse(self.c.window.export_song.isVisible())
@@ -587,16 +549,16 @@ class ControllerTest(unittest.TestCase):
     def test_the_arrangement_switch_changes_the_mode(self):
         self.c.window.mode_switch.buttons['guitar'].click()
         self.assertEqual(self.c.config.mode, 'guitar')
-        self.assertIn('吉他化', self.c.window.mode_switch.buttons['guitar'].text())
+        self.assertEqual(self.c.window.mode_switch.value(), 'guitar')
 
     def test_summary_tells_how_many_notes_are_cut_short(self):
         a = arrange(self.song, Config(arranger='legacy', game='snow_day'))
         a.stats['cut_notes'] = 3
         text = Controller._summary(a)
-        self.assertIn('3 个音被同一根弦的下一个音截短', text)
+        self.assertIn('3 个音会被同一根弦上的下一个音截短', text)
         self.assertNotIn('简化', text)
         a.stats['cut_notes'] = a.stats['played_notes']
-        self.assertIn('向右拖动“简化”可以减少', Controller._summary(a))
+        self.assertIn('向右拖动“简化”，可以减少', Controller._summary(a))
 
     def test_listening_window_follows_the_game(self):
         self.c.open_listen()
@@ -610,23 +572,44 @@ class ControllerTest(unittest.TestCase):
         self.assertFalse(listen.panel.view_switch.buttons[BOARD].isEnabled())
 
     def test_settings_saved_with_chinese_names_still_load(self):
-        self.c.preferences._write({'__ui__': {'theme': '琥珀', 'view': '按键', 'timbre': 'default'}})
-        self.assertEqual(self.c.preferences.get_ui(), {'theme': 'amber', 'view': KEYS, 'timbre': 'default'})
+        self.c.preferences._write({'__ui__': {'view': '按键', 'timbre': 'default'}})
+        self.assertEqual(self.c.preferences.get_ui(), {'view': KEYS, 'timbre': 'default'})
 
-    def test_the_status_never_covers_the_keys_beside_it(self):
+    def shown_window(self, size=(1120, 720)):
         w = self.c.window
         w.setAttribute(Qt.WA_DontShowOnScreen)
         w.show()
+        w.resize(*size)
+        self.app.processEvents()
+        return w
+
+    def test_the_progress_bar_keeps_its_place_whatever_the_status(self):
         for size in ((900, 600), (1120, 720)):
-            w.resize(*size)
+            w = self.shown_window(size)
+            places = set()
             for key in ('status.ready', 'status.paused', 'status.paused_focus', 'status.nothing', 'status.no_hotkeys'):
                 w.set_status(tr(key))
                 self.app.processEvents()
-                self.assertGreater(w.status.width(), 20)
-                self.assertLessEqual(w.status.geometry().right(), w.keycaps[0].x())
-                self.assertGreater(w.panel.minimap.width(), 60)
-            w.set_status(tr('status.paused_focus'))
-            self.assertEqual(w.status.text(), tr('status.paused_focus'))        # short enough to be read whole
+                places.add(w.panel.minimap.geometry().getRect())
+            self.assertEqual(len(places), 1)
+            (x, _, width, _), = places
+            w.set_status('')                 # the line's height may differ by a pixel, depending on the font
+            self.app.processEvents()
+            self.assertEqual((w.panel.minimap.x(), w.panel.minimap.width()), (x, width))
+            self.assertGreater(w.panel.minimap.width(), 300)
+
+    def test_the_sliders_stay_put_while_a_piece_is_arranged_again(self):
+        w = self.shown_window()
+        places = set()
+        self.c._edit(simplify=.5)
+        for _ in range(3):
+            self.app.processEvents()
+            places.add(w.simplify_slider.mapTo(w, QPoint()).y())
+            self.pump(.2)
+        self.wait_until_idle()
+        self.app.processEvents()
+        places.add(w.simplify_slider.mapTo(w, QPoint()).y())
+        self.assertEqual(len(places), 1)
 
     def test_the_wheel_scrolls_past_the_sliders(self):
         w = self.c.window
@@ -642,32 +625,185 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.c.config, before)
 
     def test_a_long_song_name_keeps_one_line_and_its_code(self):
-        w = self.c.window
-        w.setAttribute(Qt.WA_DontShowOnScreen)
         self.c.set_game('snow_day')
-        w.show()
-        end = time.perf_counter()+30
-        while self.c.busy and time.perf_counter() < end:     # its result writes the card too
-            self.pump(.05)
-        self.assertFalse(self.c.busy)
+        self.wait_until_arranged()                             # its result writes the bar too
         for size in ((900, 600), (1120, 720)):
-            w.resize(*size)
-            for status in ('', '编配变了，需要重新导入'):
-                w.set_song_card('A very long name of a song with a singer · 9D63', '264 步 · 56 种指法', status, 'warn', '复制歌曲码', True)
-                self.app.processEvents()
-                shown = [x for x in (w.song_name, w.song_meta, w.song_status, w.copy_button) if x.isVisible()]
-                for above, below in zip(shown, shown[1:]):
-                    self.assertGreaterEqual(below.y(), above.geometry().bottom()+4)
-                self.assertLessEqual(w.copy_button.geometry().bottom(), w.song_card.height()-8)
-                self.assertLessEqual(w.arrangement_card.geometry().bottom(), w.arrangement_card.parentWidget().height())
-                self.assertIn('9D63', w.song_name.text())
-                self.assertIn('…', w.song_name.text())
-                self.assertLessEqual(w.song_name.sizeHint().width(), 224)
+            w = self.shown_window(size)
+            w.set_song_bar('A very long name of a song with a singer, a choir and a whole orchestra · 9D63', tr('song.changed'), 'warn', tr('song.copy'), True)
+            self.app.processEvents()
+            self.assertIn('9D63', w.song_name.text())
+            self.assertIn('…', w.song_name.text())
+            edges = [w.song_name, w.copy_button, w.snow_setup, w.adjust_button, w.snow_export]
+            for left, right in zip(edges, edges[1:]):
+                self.assertLess(left.geometry().right(), right.x())
+            self.assertLessEqual(w.snow_export.geometry().right(), w.song_bar.width())
+
+    def another_song(self, name='b'):
+        """Load a second piece from a file, as the user would."""
+        import mido
+        midi, track = mido.MidiFile(ticks_per_beat=480), mido.MidiTrack()
+        midi.tracks.append(track)
+        for pitch in (60, 64, 67, 72):
+            track.append(mido.Message('note_on', note=pitch, velocity=80, time=0))
+            track.append(mido.Message('note_off', note=pitch, velocity=0, time=240))
+        path = Path(self.folder.name)/f'{name}.mid'
+        midi.save(path)
+        self.c.load_file(str(path))
+        self.pump(.1)
+        self.wait_until_arranged()
+        return path
+
+    def test_key_settings_hold_for_every_piece(self):
+        self.c._edit(hold=.04, max_delay=.05, end_guard=False, simplify=.5)
+        self.another_song()
+        c = self.c.config
+        self.assertEqual((c.hold, c.max_delay, c.end_guard), (.04, .05, False))
+        self.assertEqual(c.simplify, 0)                        # how a piece is arranged stays with it
+        self.assertEqual(self.c.arrangement.config.hold, .04)
+
+    def test_the_pitch_correction_belongs_to_the_game(self):
+        self.c._edit(tuning_offset=2)
+        self.c.set_game('snow_day')
+        self.c.snow_dialog.close()
+        self.assertEqual(self.c.config.tuning_offset, 0)
+        self.c._edit(tuning_offset=-1)
+        self.c.set_game('desert_bus')
+        self.assertEqual(self.c.config.tuning_offset, 2)
+        self.c.set_game('snow_day')
+        self.assertEqual(self.c.config.tuning_offset, -1)
+
+    def test_nothing_of_the_other_game_shows_while_arranging(self):
+        w = self.c.window
+        self.assertTrue(w.controls.result['result.played'].text())
+        self.c.set_game('snow_day')
+        self.c.snow_dialog.close()
+        self.assertIsNone(self.c.arrangement)
+        self.assertEqual((w.controls.result['result.played'].text(), w.summary.text()), ('', ''))
+        self.assertFalse(w.play_button.isEnabled())
+        self.wait_until_arranged()
+        self.assertEqual(self.c.arrangement.config.game, 'snow_day')
+        self.assertTrue(w.play_button.isEnabled())
+
+    def test_the_folder_is_remembered(self):
+        path = self.another_song()
+        self.assertEqual(self.c.preferences.get_ui()['folder'], str(path.parent))
+
+    def test_the_window_size_is_remembered(self):
+        self.shown_window((900, 640))            # fits every screen, or it would be made smaller
+        self.c.close()
+        again = Controller(preferences=self.c.preferences,
+                           player=Player(driver=KeyboardDriver(MagicMock()), focus_check=lambda: True),
+                           audio=FakeAudio(), global_hotkeys=False, focus_check=lambda: True, preload_model=False)
+        self.addCleanup(lambda: (again.close(), again.window.deleteLater()))
+        again.window.setAttribute(Qt.WA_DontShowOnScreen)
+        again.show()
+        self.assertEqual((again.window.width(), again.window.height()), (900, 640))
+
+    def test_an_idle_window_does_not_repaint(self):
+        w = self.shown_window()
+        self.pump(.3)
+        painted = []
+        for widget in (w.panel.detail, w.panel.keyboard, w.panel.minimap):
+            original = type(widget).paintEvent
+            widget.paintEvent = lambda event, widget=widget, original=original: (painted.append(widget), original(widget, event))
+        for view in (NOTES, KEYS, KEYBOARD):
+            w.panel.set_view(view)
+            self.pump(.2)
+            painted.clear()
+            self.pump(.5)
+            self.assertEqual(painted, [], view)
+        self.c._seek(3.)
+        self.pump(.1)
+        self.assertTrue(painted)                               # and a new position does
+
+    def test_the_floating_window_shows_a_performance_and_controls_it(self):
+        floating = self.c.floating
+        floating.setAttribute(Qt.WA_DontShowOnScreen)
+        self.assertFalse(floating.isVisible())
+        controller_module.COUNTDOWN = .4
+        self.c.play()
+        self.pump(.1)
+        self.assertTrue(floating.isVisible())
+        self.assertFalse(floating.grab().isNull())             # the countdown
+        self.pump(.6)
+        self.assertEqual(self.c.player.state.status, 'playing')
+        floating.pause.emit()
+        self.pump(.1)
+        self.assertEqual(self.c.player.state.status, 'paused')
+        self.assertTrue(floating.isVisible())
+        self.assertFalse(floating.grab().isNull())
+        floating.stop.emit()
+        self.pump(.1)
+        self.assertFalse(self.c._performing())
+        self.assertFalse(floating.isVisible())
+
+    def test_the_floating_window_never_takes_the_focus(self):
+        flags = self.c.floating.windowFlags()
+        self.assertTrue(flags & Qt.WindowDoesNotAcceptFocus)
+        self.assertTrue(flags & Qt.WindowStaysOnTopHint)
+        self.assertTrue(self.c.floating.testAttribute(Qt.WA_ShowWithoutActivating))
+
+    def test_the_floating_window_can_be_switched_off_and_keeps_its_place(self):
+        self.c.floating.setAttribute(Qt.WA_DontShowOnScreen)
+        self.c.open_settings()
+        self.c.settings.floating.setChecked(False)
+        self.c.settings.close()
+        self.c.play()
+        self.pump(.2)
+        self.assertFalse(self.c.floating.isVisible())
+        self.c.stop()
+        self.c.floating.moved.emit(QPoint(30, 40))
+        saved = self.c.preferences.get_ui()
+        self.assertEqual((saved['floating'], saved['floating_at']), ('off', '30,40'))
+
+    def test_the_countdown_covers_the_score(self):
+        w = self.shown_window()
+        controller_module.COUNTDOWN = 2.
+        self.c.play()
+        self.pump(.1)
+        self.assertTrue(w.panel.countdown.isVisible())
+        self.assertEqual(w.panel.countdown.seconds, 2)
+        self.c.stop()
+        self.pump(.05)
+        self.assertFalse(w.panel.countdown.isVisible())
+
+    def test_no_piece_shows_how_to_open_one(self):
+        c = Controller(preferences=Preferences(Path(self.folder.name)/'new.json'),
+                       player=Player(driver=KeyboardDriver(MagicMock()), focus_check=lambda: True),
+                       audio=FakeAudio(), global_hotkeys=False, focus_check=lambda: True, preload_model=False)
+        self.addCleanup(lambda: (c.close(), c.window.deleteLater()))
+        self.assertEqual(c.window.pages.currentIndex(), EMPTY)
+        self.assertFalse(c.window.play_button.isEnabled())
+        c.set_game('snow_day')
+        c.snow_dialog.close()
+        self.assertEqual(c.window.pages.currentIndex(), EMPTY)
+
+    def test_the_speed_slider_has_1x_in_the_middle(self):
+        s = self.c.window.speed_slider
+        self.assertEqual((speed_at(s.minimum()), speed_at(0), speed_at(s.maximum())), (.25, 1., 4.))
+        self.assertEqual((speed_at(3), step_of(1.)), (1., 0))  # close to the middle counts as 1x
+        s.setValue(100)
+        self.assertEqual(self.c.config.speed, 2.)
+        self.c.window.speed_box.setValue(.5)
+        self.assertEqual((self.c.config.speed, s.value()), (.5, -100))
+
+    def test_everything_is_reached_with_the_keyboard(self):
+        w = self.c.window
+        for widget in (w.game_switch, w.panel.minimap, w.play_button, w.pause_button, w.stop_button, w.listen_button,
+                       w.open_button, w.snow_setup, *w.mode_switch.buttons.values()):
+            self.assertTrue(widget.focusPolicy() & Qt.TabFocus, widget)
+        self.c._seek(2.)
+        self.pump(.02)
+        QTest.keyClick(w.panel.minimap, Qt.Key_Right)
+        self.assertEqual(self.c.start, 7.)
+        QTest.keyClick(w.game_switch, Qt.Key_Right)
+        self.assertEqual(self.c.game, 'snow_day')
+        self.c.snow_dialog.close()
 
     def test_the_summary_says_what_becomes_of_muted_strums(self):
         x = [replace(self.song.notes[0], id=900+k, start=t, end=t+.05) for k, t in enumerate((.5, 1.))]
         song = replace(self.song, x_notes=x)
-        for game, words in (('desert_bus', 'Desert Bus 没有弹闷音的按键，谱上 2 处'), ('snow_day', '闷音（X）')):
+        for game, words in (('desert_bus', 'Desert Bus 没有闷音键，跳过了 2 处闷音'), ('snow_day', '2 处闷音')):
             a = arrange(song, Config(mode='raw', game=game))
             self.assertIn(words, self.c._summary(a))
 
@@ -678,10 +814,8 @@ class PanelLayoutTests(unittest.TestCase):
         cls.app = application()
 
     def test_view_switch_keeps_its_size_and_place_in_every_view(self):
-        from PySide6.QtCore import Qt
         from guitar_player.qt.panel import GAME_VIEWS, ScorePanel
-        from guitar_player.qt.theme import DEFAULT, palette
-        panel = ScorePanel(palette(DEFAULT))
+        panel = ScorePanel(palette())
         panel.setAttribute(Qt.WA_DontShowOnScreen)
         panel.resize(1100, 500)
         panel.show()
@@ -701,11 +835,8 @@ class PanelLayoutTests(unittest.TestCase):
             self.assertEqual(len(places), 1, (game, places))
 
     def test_game_switch_reports_a_click_on_the_other_game(self):
-        from PySide6.QtCore import QPoint, Qt
-        from PySide6.QtTest import QTest
-        from guitar_player.qt.theme import DEFAULT, palette
         from guitar_player.qt.widgets import GameSwitch
-        switch = GameSwitch(palette(DEFAULT))
+        switch = GameSwitch(palette())
         self.addCleanup(switch.deleteLater)
         switch.resize(260, 58)
         chosen = []

@@ -2,14 +2,20 @@
 
 ## 1.2.0
 
-- Snowday support: choose the game at the top of the window. Each game has an interface of its own; Snowday's shows the steps of its song, a fretboard and a tab, and the notes cut short by the next note on their string.
+- Snowday support: choose the game at the top of the window. Each game has an interface and colours of its own; Snowday's shows a fretboard, a tab and the fingerings of its song, and the notes cut short by the next note on their string.
 - Two play styles for Snowday: General plays every piece with one song you import once; Song makes a song of its own for each piece, with about a third of the key presses.
 - Share a Snowday song by its code: it carries the whole performance, so another player only has to paste it. The exported file also has a sheet for playing by hand.
+- New look: every string has its own colour in all views, played notes fade, and F1, F2 and F3 are buttons beside a progress bar that shows the whole piece.
+- A floating window shows the piece, the time and the progress over the game, with pause and stop. It can be turned off in Settings.
+- Key times now hold for every piece, and the pitch calibration for every piece in the same game. Values saved with single pieces are no longer used.
+- The player uses almost no CPU while it waits, remembers the size of its window and the last folder, and can be used with the keyboard alone.
 - Guitar tabs: a guitar written as both notation and tab is read once; in Snowday, As written keeps the tab's strings and frets, also with a capo or another tuning, and muted strums (X) are played on the slap key; chords marked as arpeggios are rolled in both games.
 - The player says so when Roblox runs as administrator and Windows blocks its keys.
-- Much smaller download: the analysis model is now optional. Install it in Settings → Arrangement (244 MB), or from a file you downloaded. Without it pieces are arranged with rules; most come out the same.
-- Guitar style no longer depends on how busy the computer is, and is faster.
-- First-time arranging is about twice as fast, and re-arranging after a settings change is faster too. Arrangements are unchanged.
+- Much smaller: the program with the analysis model inside is about a sixth of version 1.1.0's download.
+- Much faster: a piece is usually arranged in one to five seconds the first time, instead of ten seconds to over a minute.
+- A new, smaller analysis model follows voices and melodies at least as well as the old one. Many pieces are arranged a little differently.
+- Guitar style no longer depends on how busy the computer is.
+- Chinese, Japanese and Russian track names in MIDI files are shown correctly.
 
 ## 1.1.0
 

@@ -19,7 +19,9 @@ Targets come from real guitar arrangements: statistics of the 403 songs of Anime
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
+from functools import lru_cache
 from itertools import combinations
 import math
 
@@ -27,8 +29,9 @@ import numpy as np
 
 from . import harmony
 from .arrange import fold_voice
-from .music_model import ModelUnavailable, get_features
-from .roles import onset_groups, predict_roles, rule_roles
+from .music_model import ModelUnavailable
+from .reading import read_score
+from .roles import onset_groups, rule_roles
 
 # AnimeTAB, song medians: 4.4 notes/s, 2.6 notes/beat (IQR 2.2-3.4), 1.52 notes per
 # onset, 64% single notes, top note MIDI 62, lowest MIDI 49, fret span p90 2, strings p90 ~4.
@@ -43,6 +46,7 @@ MOVE = math.log(.8/.1)/4    # moving a note by an octave (not-changed 0.8 : octa
 WINDOW = 16.                # beats counted from one onset
 CROWD = .4                  # value lost for each note added to a group beside the melody (guitar texture is mostly single notes)
 OVER = 2.                   # value lost per note above the per-beat budget
+MAX_LOSS, MAX_SWAPS = 2.5, 12       # other notes an onset could have (曲谱模式): the value they may lose, and how many are offered
 # CROWD, OVER, BASS_VALUE: a grid search; the best MERT audio similarity to the original among
 # settings whose texture stays inside the AnimeTAB interquartile range.
 BASS_VALUE, BRIDGE_VALUE = 2.5, 3.
@@ -66,15 +70,13 @@ def role_probabilities(song, notes, melody_source=None):
     if melody_source:
         return rule_roles(notes, preferred=melody_source), 'track'
     try:
-        encoded, features, _ = get_features(song, notes)
-        by_id = {n.id: k for k, n in enumerate(notes)}
-        ordered = [notes[by_id[int(i)]] for i in encoded.ids]
-        p = predict_roles(ordered, features)
-        out = np.zeros_like(p)
-        out[[by_id[int(i)] for i in encoded.ids]] = p
-        return out, 'model'
-    except (ModelUnavailable, ImportError):   # no model or no PyTorch: the rule still gives a usable line
+        reading = read_score(song, notes)
+    except ModelUnavailable:                  # the rule still gives a usable line
         return rule_roles(notes), 'rule'
+    by_id = {n.id: k for k, n in enumerate(notes)}
+    out = np.zeros_like(reading.roles)
+    out[[by_id[i] for i in reading.ids.tolist()]] = reading.roles
+    return out, 'model'
 
 
 def gated_line(notes, groups, melodic):
@@ -106,17 +108,19 @@ def thin_melody(notes, melody, simplify):
         return set(line), set()
     beats = [notes[i].beat for i in line]
     kept, removed, stuck = list(range(len(line))), set(), set()
+    crowd, lo = [], 0                                  # notes in the window that ends at each kept note
+    for hi in kept:
+        while beats[hi]-beats[lo] >= THIN_WINDOW:
+            lo += 1
+        crowd.append(hi-lo+1)
     while True:
-        worst, lo = None, 0
-        for hi in range(len(kept)):                    # windows ending at each kept note
-            while beats[kept[hi]]-beats[kept[lo]] >= THIN_WINDOW:
-                lo += 1
-            if hi-lo+1 > cap*THIN_WINDOW and (lo, hi) not in stuck and (worst is None or hi-lo > worst[1]-worst[0]):
-                worst = (lo, hi)
-        if worst is None:
+        open_ = [0 if k in stuck else c for k, c in enumerate(crowd)] if stuck else crowd
+        most = max(open_)
+        if most <= cap*THIN_WINDOW:
             break
+        hi = open_.index(most)
         options = []
-        for j in range(worst[0], worst[1]+1):
+        for j in range(hi-most+1, hi+1):
             if not j or beats[kept[j]]-beats[kept[j-1]] >= 1.:          # a phrase start
                 continue
             p, a = notes[line[kept[j]]].pitch, notes[line[kept[j-1]]].pitch
@@ -125,9 +129,16 @@ def thin_melody(notes, melody, simplify):
             importance = notes[line[kept[j]]].beat_strength+min(gap, 2.)/2+.5*((p-a)*(p-b) > 0)
             options.append((importance, j))
         if not options:
-            stuck.add(worst)
+            stuck.add(hi)
             continue
-        removed.add(kept.pop(min(options)[1]))
+        j = min(options)[1]
+        crowd.pop(j)
+        gone = kept.pop(j)
+        removed.add(gone)
+        for k in range(j, len(kept)):
+            if beats[kept[k]]-beats[gone] >= THIN_WINDOW:
+                break
+            crowd[k] -= 1
         stuck.clear()
     return {line[k] for k in kept}, {line[k] for k in removed}
 
@@ -163,8 +174,9 @@ def melody_line(notes, groups, melodic):
     return set(line)
 
 
+@lru_cache(maxsize=None)
 def placements(pitches, tuning, span=SPAN, frets=20):
-    """Whether these pitches fit on the strings: one per string, frets within `span`."""
+    """Whether these pitches (a tuple) fit on the strings: one per string, frets within `span`."""
     options = [[(s, p-tuning[s]) for s in range(6) if 0 <= p-tuning[s] < frets] for p in pitches]
 
     def search(k, used, lo, hi):
@@ -205,8 +217,9 @@ def analysis(song, notes, melody_source):
     return _analysis[key]
 
 
-def guitarize(song, notes, config, offset):
-    """{note id: played pitch}, {note id: role}, {dropped id: 'guitarize' | 'range'}, info."""
+def guitarize(song, notes, config, offset, kept=None, swaps=None):
+    """{note id: played pitch}, {note id: role}, {dropped id: 'guitarize' | 'range'}, info.
+    kept: the played pitches, when they are chosen already; swaps: a dict to fill (choose)."""
     if not notes:
         return {}, {}, {}, {}
     lo, hi = config.bounds
@@ -245,10 +258,9 @@ def guitarize(song, notes, config, offset):
         value = (BRIDGE_VALUE if roles[n.id] == BRIDGE else BASS_VALUE if roles[n.id] == BASS else FUNCTION_VALUE[int(function[i])])
         value += .5*min(1., n.beat_strength)+.3*min(2., n.duration)/2
         values[n.id] = value
-    kept, dropped = choose(notes, groups, melody, roles, values, pitch_options, config)
-    for n in notes:
-        if n.id not in kept and n.id not in dropped:
-            dropped[n.id] = 'guitarize'
+    if kept is None:
+        kept = choose(notes, groups, melody, roles, values, pitch_options, config, swaps)
+    dropped = {n.id: 'guitarize' if pitch_options[n.id] else 'range' for n in notes if n.id not in kept}
     for i in silenced:
         dropped[notes[i].id] = 'guitarize'
     info = dict(role_backend=backend, melody=len(melody), melody_thinned=len(thinned), bass=len(bass), chords=len(chords),
@@ -265,12 +277,13 @@ def measure(notes, kept, melody, chords):
     middle = float(np.median(melody_pitches)) if melody_pitches else MELODY_TARGET+24.
     kept_notes = [n for n in notes if n.id in kept]
     covered = total = 0
+    by_beat = sorted((n.beat, kept[n.id] % 12) for n in kept_notes)
     for c in chords:
         if c.root is None:
             continue
         total += 1
-        pcs = {kept[n.id] % 12 for n in kept_notes if c.start <= n.beat < c.end}
-        covered += bool(pcs & set(c.tones[:2]))
+        held = by_beat[bisect_left(by_beat, (c.start,)):bisect_left(by_beat, (c.end,))]
+        covered += any(pc in c.tones[:2] for _, pc in held)
     groups = defaultdict(int)
     for n in kept_notes:
         groups[round(n.start, 2)] += 1
@@ -297,27 +310,26 @@ def texture_limits(config):
     return k, NOTES_PER_BEAT*(1-.6*config.simplify)
 
 
-def choose(notes, groups, melody, roles, values, pitch_options, config):
-    """Pick one playable subset per onset group, the beats counted from every WINDOW beats."""
+def choose(notes, groups, melody, roles, values, pitch_options, config, swaps=None):
+    """{note id: pitch}: one playable subset per onset group, the beats counted from every WINDOW
+    beats. swaps, a dict, gets for the notes chosen of each group (a frozenset of ids) what as many
+    others, with the same melody note, would lose in value: [(loss, {note id: pitch})]."""
     k_max, per_beat = texture_limits(config)
     tuning = config.tuning
     options = []         # per group: [(value, {id: pitch})]
-    dropped = {}
+    others = []          # the same with every way to place each subset
     for g in groups:
         must = [notes[i] for i in g if i in melody and pitch_options[notes[i].id]]
         free = [notes[i] for i in g if i not in melody and pitch_options[notes[i].id]]
-        for i in g:
-            if not pitch_options[notes[i].id]:
-                dropped[notes[i].id] = 'range'
         free.sort(key=lambda n: -values[n.id])
         free = free[:8]                       # the most valuable few are enough to choose from
-        group_options = []
+        group_options, every = [], []
         for size in range(0, k_max-len(must)+1):
             for extra in combinations(free, size):
-                chosen = must+list(extra)
+                chosen, first = must+list(extra), len(every)
                 for pitches in _pitch_choices(chosen, pitch_options):
                     ps = list(pitches.values())
-                    if len(set(ps)) < len(ps) or not placements(ps, tuning, frets=config.game_profile.frets):
+                    if len(set(ps)) < len(ps) or not placements(tuple(sorted(ps)), tuning, frets=config.game_profile.frets):
                         continue
                     value = sum(values[n.id]-CROWD for n in extra)-sum(c for n in chosen for q, c in pitch_options[n.id]
                                                                   if q == pitches[n.id])
@@ -327,11 +339,12 @@ def choose(notes, groups, melody, roles, values, pitch_options, config):
                         if pc in seen and n not in must:
                             value -= .6*values[n.id]
                         seen.add(pc)
-                    group_options.append((value, pitches))
-                    break
-        if not group_options:
-            group_options = [(0., {})]
-        options.append(group_options)
+                    every.append((value, pitches))
+                    if swaps is None:
+                        break
+                group_options += every[first:first+1]
+        options.append(group_options or [(0., {})])
+        others.append(every)
     kept = {}
     beats = [notes[g[0]].beat for g in groups]
     start = 0
@@ -345,9 +358,13 @@ def choose(notes, groups, melody, roles, values, pitch_options, config):
             by_beat[int(beats[g]-beats[start])].append(g)
         for members in by_beat.values():
             for g, choice in zip(members, _fill_beat([options[g] for g in members], int(math.ceil(per_beat)))):
-                kept.update(options[g][choice][1])
+                value, pitches = options[g][choice]
+                kept.update(pitches)
+                if swaps is not None:
+                    swaps[frozenset(pitches)] = sorted(((max(0., value-v), p) for v, p in others[g] if len(p) == len(pitches) and p != pitches
+                                                        and value-v < MAX_LOSS), key=lambda x: x[0])[:MAX_SWAPS]
         start = end
-    return kept, dropped
+    return kept
 
 
 def _fill_beat(options, budget):

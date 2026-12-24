@@ -1,20 +1,16 @@
-"""Candidate voice links and a supervised head over frozen M2BERT features."""
+"""Candidate voice links and a supervised head over frozen M2BERT features (trained by
+tools/train_voice_edges.py)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import lru_cache
-import hashlib
 import json
 import math
-from pathlib import Path
 
 import numpy as np
 
 from .i18n import tr
-from .music_model import MODEL_DIR, ModelUnavailable
+from .music_model import MODEL_DIR, onnx_session
 from .jobs import checkpoint
-
-EDGE_VERSION='voice-next-v1'
 
 
 def candidate_pairs(notes, max_groups=6, max_beats=4., max_candidates=24):
@@ -37,25 +33,17 @@ def candidate_pairs(notes, max_groups=6, max_beats=4., max_candidates=24):
 
 
 def geometric_features(notes,pairs):
-    features=[]
+    if not len(pairs):return np.zeros((0,16),np.float32)
     tpb=next((n.tick/n.beat for n in notes if n.beat>0 and n.tick>0),480.)
-    for i,j in pairs:
-        checkpoint()
-        a,b=notes[i],notes[j]
-        db=b.beat-a.beat
-        # Durations in quarter beats, preserving tempo-independent score context.
-        duration_a=max(.01,(a.end_tick-a.tick)/tpb)
-        duration_b=max(.01,(b.end_tick-b.tick)/tpb)
-        delta=b.pitch-a.pitch
-        features.append([delta/12,abs(delta)/12,db/4,
-            min(4,duration_a)/4,min(4,duration_b)/4,
-            np.clip(db-duration_a,-4,4)/4,float(delta==0),
-            (a.pitch-60)/24,(b.pitch-60)/24,
-            math.sin(a.pitch*math.tau/12),math.cos(a.pitch*math.tau/12),
-            math.sin(b.pitch*math.tau/12),math.cos(b.pitch*math.tau/12),
-            float(abs(db-round(db))<.02),float(b.beat%1<.02),
-            min(8,j-i)/8])
-    return np.asarray(features,dtype=np.float32).reshape(-1,16)
+    beat=np.array([n.beat for n in notes],np.float64);pitch=np.array([n.pitch for n in notes])
+    # Durations in quarter beats, preserving tempo-independent score context.
+    length=np.array([max(.01,(n.end_tick-n.tick)/tpb) for n in notes])
+    circle=np.array([(math.sin(p*math.tau/12),math.cos(p*math.tau/12)) for p in range(128)])[pitch]
+    a,b=pairs[:,0],pairs[:,1];db=beat[b]-beat[a];delta=pitch[b]-pitch[a]
+    return np.column_stack([delta/12,np.abs(delta)/12,db/4,
+        np.minimum(4,length[a])/4,np.minimum(4,length[b])/4,np.clip(db-length[a],-4,4)/4,delta==0,
+        (pitch[a]-60)/24,(pitch[b]-60)/24,circle[a],circle[b],
+        np.abs(db-np.round(db))<.02,beat[b]%1<.02,np.minimum(8,b-a)/8]).astype(np.float32)
 
 
 def geometric_probabilities(features):
@@ -65,72 +53,18 @@ def geometric_probabilities(features):
     return 1/(1+np.exp(-logits))
 
 
-def build_edge_head(use_model=True):
-    import torch
-    from torch import nn
-    from torch.nn import functional as F
-
-    class EdgeHead(nn.Module):
-        def __init__(self):
-            super().__init__();self.use_model=use_model
-            if use_model:self.projection=nn.Linear(768,32,bias=False)
-            self.classifier=nn.Sequential(nn.Linear(144 if use_model else 16,64),nn.GELU(),
-                                          nn.Linear(64,32),nn.GELU(),nn.Linear(32,1))
-        def forward(self,left,right,geometry):
-            if self.use_model:
-                a=self.projection(F.layer_norm(left,(768,)))
-                b=self.projection(F.layer_norm(right,(768,)))
-                geometry=torch.cat([a,b,torch.abs(a-b),a*b,geometry],dim=-1)
-            return self.classifier(geometry).squeeze(-1)
-    return EdgeHead()
+@lru_cache(maxsize=None)
+def edge_session():
+    """The head, with the temperature its scores were calibrated with."""
+    return (onnx_session(MODEL_DIR/'voice_edges.onnx'),
+            json.loads((MODEL_DIR/'voice_edges.json').read_text(encoding='utf8'))['temperature'])
 
 
-def edge_metadata(path):
-    """The head's JSON next to its weights, checked."""
-    metadata=json.loads(Path(path).with_suffix('.json').read_text(encoding='utf8'))
-    if metadata['edge_version']!=EDGE_VERSION:raise ModelUnavailable(tr('error.edges.version'))
-    temperature=metadata.get('temperature')
-    if not isinstance(temperature,(float,int)) or not math.isfinite(temperature) or temperature<=0:
-        raise ModelUnavailable(tr('error.edges.temperature'))
-    return metadata
-
-
-@lru_cache(maxsize=2)
-def load_edge_head(path_string):
-    """The PyTorch head from its safetensors weights (training and ONNX export)."""
-    from safetensors.torch import load_file
-    from safetensors import SafetensorError
-    path=Path(path_string)
-    if not path.is_file():raise ModelUnavailable(tr('error.edges.missing'))
-    head=build_edge_head()
-    try:head.load_state_dict(load_file(path),strict=True)
-    except SafetensorError as exc:raise ModelUnavailable(tr('error.edges.broken')) from exc
-    head.eval()
-    return head,edge_metadata(path),hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-@lru_cache(maxsize=2)
-def edge_session(path_string):
-    """The head exported to ONNX (tools/export_onnx.py), as the player runs it."""
-    from .music_model import onnx_session
-    path=Path(path_string)
-    if not path.is_file():raise ModelUnavailable(tr('error.edges.missing'))
-    metadata=edge_metadata(path)
-    try:session=onnx_session(path)
-    except (RuntimeError,ValueError) as exc:raise ModelUnavailable(tr('error.edges.broken')) from exc
-    return session,metadata,hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def predict_edges(notes,features,path=MODEL_DIR/'voice_edges.onnx'):
+def predict_edges(notes,features):
+    """The candidate links between notes, and how likely each joins two notes of one voice."""
     checkpoint(tr('progress.edges'))
-    pairs=candidate_pairs(notes);geometry=geometric_features(notes,pairs).astype(np.float32)
-    session,metadata,digest=edge_session(str(path))
-    predictions=[]
-    for start in range(0,len(pairs),4096):
-        p=pairs[start:start+4096]
-        logits=session.run(None,{'left':features[p[:,0]],'right':features[p[:,1]],
-                                 'geometry':geometry[start:start+4096]})[0]
-        predictions.extend((1/(1+np.exp(-logits/metadata['temperature']))).tolist())
-    if not np.isfinite(predictions).all():raise ModelUnavailable(tr('error.edges.output'))
-    return pairs,np.asarray(predictions,np.float32),{'head_sha256':digest,
-        'training_domain':metadata['training_domain'],'temperature':metadata['temperature']}
+    pairs=candidate_pairs(notes);geometry=geometric_features(notes,pairs)
+    session,temperature=edge_session()
+    logits=[session.run(None,{'left':features[p[:,0]],'right':features[p[:,1]],'geometry':g})[0]
+            for p,g in ((pairs[k:k+4096],geometry[k:k+4096]) for k in range(0,len(pairs),4096))]
+    return pairs,1/(1+np.exp(-np.concatenate(logits or [np.zeros(0,np.float32)])/temperature))

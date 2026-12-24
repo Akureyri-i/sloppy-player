@@ -1,25 +1,28 @@
 """Score views: a full-song minimap that doubles as the seek bar, and a
 zoomed detail view around the playhead (notes, or the keys to be pressed).
 
-The minimap renders once into a cached pixmap per size/palette/score; during
-a live resize it stretches the old pixmap and re-renders after the drag
-settles. The detail view only paints notes inside its time window.
+Colour is the string; a note already played fades, a note that sounds is ringed in the
+accent. The minimap renders once into a cached pixmap per size/palette/score; during a
+live resize it stretches the old pixmap and re-renders after the drag settles. The detail
+view only paints notes inside its time window, and only when something changed.
 """
 from __future__ import annotations
 
 from bisect import bisect_right
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from ..i18n import tr
 from ..model import FRET_KEYS, STRING_KEYS
 from ..visual import VisualNote, VisualScore
-from .theme import font_families, mix, readable_on
+from .theme import readable_on
+from .widgets import draw_key, font
 
 NOTES, KEYS = 'notes', 'keys'
 MOVED, DROPPED = 0, 1   # lanes of change marks
+STEP = 5.               # seconds an arrow key moves the playhead
 
 
 def change_marks(arrangement):
@@ -35,13 +38,6 @@ def change_marks(arrangement):
         elif n.id in arrangement.dropped:
             marks.append(VisualNote(n.start/speed, n.end/speed, n.pitch, n.velocity, DROPPED))
     return VisualScore(marks, arrangement.duration)
-
-
-def font(size, weight=QFont.Normal):
-    f = QFont(font_families())
-    f.setPointSizeF(size)
-    f.setWeight(weight)
-    return f
 
 
 def clock(seconds):
@@ -64,9 +60,19 @@ def draw_cross(painter, x, y, r, colour, played=True):
     painter.drawLine(QPointF(x-r, y+r), QPointF(x+r, y-r))
 
 
+def draw_ring(painter, rect, radius, p, inner, width=2.2, gap=1.8):
+    """The accent ring of what sounds now, a gap of the background inside it."""
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(p.accent))
+    out = gap+width
+    painter.drawRoundedRect(rect.adjusted(-out, -out, out, out), radius+out, radius+out)
+    painter.setBrush(QColor(inner))
+    painter.drawRoundedRect(rect.adjusted(-gap, -gap, gap, gap), radius+gap, radius+gap)
+
+
 class Minimap(QWidget):
-    """Whole piece at a glance; click or drag to move the playhead. What is already
-    played keeps its colours, the rest is grey.
+    """Whole piece at a glance; click, drag or the arrow keys move the playhead. What is
+    already played keeps its colours, the rest is grey.
     Ctrl+wheel or dragging the window box's edges changes the detail range."""
     seek = Signal(float)
     zoom = Signal(float)          # factor: >1 shows less time
@@ -80,44 +86,40 @@ class Minimap(QWidget):
         self.position = 0.
         self.window = (0., 0.)
         self._cache = self._grey = None
-        self._cache_key = None
         self._render_timer = QTimer(self, singleShot=True, interval=120, timeout=self._render)
-        self.setMinimumHeight(44)
-        self.setFixedHeight(52)
+        self.setFixedHeight(38)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(tr('main.progress'))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMouseTracking(True)
         self._dragging_edge = None
 
     def set_palette(self, palette):
         self.p = palette
-        self._cache_key = None
         self._render()
 
     def set_score(self, score):
         self.score = score
-        self._cache_key = None
         self._render()
 
     def set_position(self, position, window):
+        if (position, window) == (self.position, self.window):
+            return
         self.position, self.window = position, window
         hint = tr('view.minimap_hint') if window[1] > window[0] else ''
         if self.toolTip() != hint:
             self.setToolTip(hint)
         self.update()
 
-    def _key(self):
-        return id(self.score), self.p.name, self.width(), self.height(), self.devicePixelRatioF()
-
     def _render(self):
         if self.width() < 2 or self.height() < 2:
             return
-        self._cache = self._draw_notes([QColor(c) for c in self.p.notes], .85)
-        self._grey = self._draw_notes([QColor(mix(self.p.text2, self.p.sunken, .35))], .55)
-        self._cache_key = self._key()
+        self._cache = self._draw_notes([QColor(c) for c in self.p.notes])
+        self._grey = self._draw_notes([QColor(self.p.faint)])
         self.update()
 
-    def _draw_notes(self, colours, alpha):
+    def _draw_notes(self, colours):
         ratio = self.devicePixelRatioF()
         pixmap = QPixmap(int(self.width()*ratio), int(self.height()*ratio))
         pixmap.setDevicePixelRatio(ratio)
@@ -128,14 +130,11 @@ class Minimap(QWidget):
             low, high = score.low-1, score.high+1
             w, h = self.width(), self.height()-8
             row = h/(high-low+1)
-            for c in colours:
-                c.setAlphaF(alpha)
             painter.setPen(Qt.NoPen)
             scale = w/score.duration
             for n in score.notes:
                 painter.setBrush(colours[n.lane % len(colours)])
-                x = n.start*scale
-                painter.drawRect(QRectF(x, 4+(high-n.pitch)*row, max(1., (n.end-n.start)*scale), max(1., row)))
+                painter.drawRect(QRectF(n.start*scale, 4+(high-n.pitch)*row, max(1., (n.end-n.start)*scale), max(1., row)))
             painter.end()
         return pixmap
 
@@ -144,38 +143,34 @@ class Minimap(QWidget):
         super().resizeEvent(event)
 
     def paintEvent(self, _):
-        p = self.p
-        painter = QPainter(self)
+        p, painter = self.p, QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         frame = QRectF(0, 0, self.width(), self.height())
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.sunken))
-        painter.drawRoundedRect(frame, 8, 8)
-        if not self.score.notes or self.score.duration <= 0:
-            return
-        scale = self.width()/self.score.duration
-        played = self.position*scale
-        if self._cache is not None:
-            painter.drawPixmap(self.rect(), self._grey)
-            painter.save()
-            painter.setClipRect(QRectF(0, 0, played, self.height()))
-            painter.drawPixmap(self.rect(), self._cache)
-            tint = QColor(p.accent)
-            tint.setAlphaF(.07)
-            painter.setBrush(tint)
-            painter.drawRoundedRect(frame, 8, 8)
-            painter.restore()
-        left, right = self.window
-        if right > left:
-            view = QRectF(left*scale, 1, max(6., (right-left)*scale), self.height()-2)
-            fill = QColor(p.accent)
-            fill.setAlphaF(.12)
-            painter.setBrush(fill)
-            painter.setPen(QPen(QColor(p.accent), 1.2))
-            painter.drawRoundedRect(view, 4, 4)
-        x = self.position*scale
-        painter.setPen(QPen(QColor(p.accent), 2))
-        painter.drawLine(QPointF(x, 1), QPointF(x, self.height()-1))
+        painter.setBrush(QColor(p.stage))
+        painter.drawRoundedRect(frame, 6, 6)
+        if self.score.notes and self.score.duration > 0:
+            scale = self.width()/self.score.duration
+            played = self.position*scale
+            if self._cache is not None:
+                painter.save()
+                painter.setClipRect(QRectF(played, 0, self.width()-played, self.height()))
+                painter.drawPixmap(self.rect(), self._grey)
+                painter.setClipRect(QRectF(0, 0, played, self.height()))
+                painter.drawPixmap(self.rect(), self._cache)
+                painter.restore()
+            left, right = self.window
+            if right > left:
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(QColor(p.text2), 1.3))
+                painter.drawRoundedRect(QRectF(left*scale+.7, .7, max(6., (right-left)*scale-1.4), self.height()-1.4), 5, 5)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(p.accent))
+            painter.drawRect(QRectF(min(played, self.width()-1.)-1, 0, 2, self.height()))
+        if self.hasFocus():
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(p.text), 1.6))
+            painter.drawRoundedRect(frame.adjusted(.8, .8, -.8, -.8), 6, 6)
 
     def _time(self, x):
         return min(self.score.duration, max(0., x/self.width()*self.score.duration))
@@ -213,6 +208,13 @@ class Minimap(QWidget):
     def mouseReleaseEvent(self, event):
         self._dragging_edge = None
 
+    def keyPressEvent(self, event):
+        move = {Qt.Key_Left: -STEP, Qt.Key_Right: STEP}.get(event.key())
+        if move and self.score.duration > 0:
+            self.seek.emit(min(self.score.duration, max(0., self.position+move)))
+        else:
+            super().keyPressEvent(event)
+
     def wheelEvent(self, event):
         if event.modifiers() & Qt.ControlModifier and self.window[1] > self.window[0]:
             self.zoom.emit(1.2 if event.angleDelta().y() > 0 else 1/1.2)
@@ -226,9 +228,10 @@ class DetailView(QWidget):
     seek = Signal(float)
     window_changed = Signal(float, float)
 
-    AXIS = 22        # time labels under the plot
-    GUTTER = 44      # pitch / string labels on the left
+    AXIS = 26        # time labels under the plot
+    GUTTER = 58      # pitch / string labels on the left
     LEAD = .25       # playhead sits a quarter of the way in
+    STRIP = 22       # above and below the notes: what is beyond the guitar's range
 
     def __init__(self, palette, parent=None):
         super().__init__(parent)
@@ -239,16 +242,21 @@ class DetailView(QWidget):
         self.bounds = (41, 84)
         self.show_range = False
         self.marks = VisualScore()
+        self.message = ''            # shown while there is nothing to draw
         self.position = 0.
         self.zooms = {NOTES: 1., KEYS: 1.}   # each view keeps its own range
         self._lane_starts = {}
         self._key_pps = 120.
-        self.setMinimumHeight(180)
+        self.setMinimumHeight(150)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     # -- data -----------------------------------------------------------
     def set_palette(self, palette):
         self.p = palette
+        self.update()
+
+    def set_message(self, text):
+        self.message = text
         self.update()
 
     def set_scores(self, notes_score, keys_score, bounds=(41, 84), show_range=False, marks=None):
@@ -272,7 +280,10 @@ class DetailView(QWidget):
         self._emit_window()
 
     def set_position(self, position):
-        self.position = max(0., position)
+        position = max(0., position)
+        if position == self.position:
+            return
+        self.position = position
         self.update()
         self._emit_window()
 
@@ -281,7 +292,7 @@ class DetailView(QWidget):
         return self.keys_score if self.mode == KEYS else self.notes_score
 
     def _plot(self):
-        return QRectF(self.GUTTER, 6, max(10., self.width()-self.GUTTER-10), max(10., self.height()-self.AXIS-8))
+        return QRectF(self.GUTTER, 0, max(10., self.width()-self.GUTTER), max(10., self.height()-self.AXIS))
 
     MIN_SPAN = 1.
 
@@ -333,145 +344,176 @@ class DetailView(QWidget):
 
     # -- painting -------------------------------------------------------
     def paintEvent(self, _):
-        p = self.p
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         plot = self._plot()
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.sunken))
-        painter.drawRoundedRect(QRectF(plot.left()-4, plot.top()-4, plot.width()+8, plot.height()+8), 8, 8)
-        score = self._score()
-        if not score.notes:
-            painter.setPen(QColor(p.text2))
-            painter.setFont(font(10.5))
-            text = tr('view.keys_empty') if self.mode == KEYS and self.notes_score.notes else tr('view.empty')
-            painter.drawText(plot, Qt.AlignCenter, text)
+        if not self._score().notes:
+            self._draw_message(painter)
             return
         left, right = self.time_window()
         span = right-left
+        self._draw_ground(painter, plot)
         self._draw_time_grid(painter, plot, left, span)
         painter.save()
-        painter.setClipRect(plot.adjusted(-2, -2, 2, 2))
-        if self.mode == KEYS:
-            self._draw_keys(painter, plot, left, span)
-        else:
-            self._draw_notes(painter, plot, left, span)
+        painter.setClipRect(plot)
+        self._draw_score(painter, plot, left, span)
         painter.restore()
-        if self.mode == KEYS:
-            self._draw_string_labels(painter, plot)
-        else:
-            self._draw_pitch_labels(painter, plot)
-        x = self._x(self.position, left, span, plot)
-        painter.setPen(QPen(QColor(p.accent), 2))
-        painter.drawLine(QPointF(x, plot.top()-4), QPointF(x, plot.bottom()+4))
+        self._draw_labels(painter, plot)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(p.accent))
-        painter.drawPolygon(QPolygonF([QPointF(x-5, plot.top()-6), QPointF(x+5, plot.top()-6), QPointF(x, plot.top())]))
+        painter.setBrush(QColor(self.p.accent))
+        painter.drawRect(QRectF(self._x(self.position, left, span, plot)-1, plot.top(), 2, plot.height()+3))
+
+    def _draw_message(self, painter):
+        painter.setPen(QColor(self.p.text2))
+        painter.setFont(font(10.5))
+        painter.drawText(QRectF(self.rect()), Qt.AlignCenter, self.message)
+
+    def _draw_ground(self, painter, plot):
+        (self._draw_lanes if self.mode == KEYS else self._draw_rows)(painter, plot)
+
+    def _draw_score(self, painter, plot, left, span):
+        (self._draw_keys if self.mode == KEYS else self._draw_notes)(painter, plot, left, span)
+
+    def _draw_labels(self, painter, plot):
+        (self._draw_string_labels if self.mode == KEYS else self._draw_pitch_labels)(painter, plot)
 
     def _draw_time_grid(self, painter, plot, left, span):
         p = self.p
         step = next((s for s in (.5, 1, 2, 5, 10, 15, 30, 60) if s/span*plot.width() >= 80), 120)
-        first = int(left/step+.999)*step
-        grid = QColor(p.border)
+        strip = self._strip() if self.mode == NOTES else 0
         painter.setFont(font(8.5))
-        t = first
+        t = int(left/step+.999)*step
         while t <= left+span:
             x = self._x(t, left, span, plot)
-            painter.setPen(QPen(grid, 1))
-            painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+            painter.setPen(QPen(QColor(p.line), 1))
+            painter.drawLine(QPointF(x, plot.top()+strip), QPointF(x, plot.bottom()-strip))
             painter.setPen(QColor(p.text2))
             label = clock(t) if step >= 1 else f'{clock(t)}.{int(t*10) % 10}'
-            painter.drawText(QRectF(x-40, plot.bottom()+6, 80, self.AXIS-4), Qt.AlignHCenter | Qt.AlignTop, label)
+            if x <= plot.right()-14:
+                painter.drawText(QRectF(x-40, plot.bottom()+3, 80, self.AXIS-4), Qt.AlignCenter, label)
             t += step
 
+    # Notes ----------------------------------------------------------------
+    def _strip(self):
+        """Height of the strips for what is beyond the guitar's range; 0 when nothing is."""
+        low, high = self.bounds
+        beyond = self.show_range and any(s.notes and (s.low < low or s.high > high)
+                                         for s in (self.notes_score, self.marks))
+        return self.STRIP if beyond else 0
+
     def _pitch_range(self):
+        if self.show_range:
+            return self.bounds
         score = self.notes_score
         low, high = score.low-2, score.high+2
-        if self.marks.notes:
-            low, high = min(low, self.marks.low-2), max(high, self.marks.high+2)
-        for c in score.crosses:
-            low, high = min(low, c.pitch-2), max(high, c.pitch+2)
-        if self.show_range:
-            low, high = min(low, self.bounds[0]-2), max(high, self.bounds[1]+2)
         if high-low < 24:
             mid = (high+low)//2
             low, high = mid-12, mid+12
         return low, high
 
-    def _draw_notes(self, painter, plot, left, span):
-        p = self.p
+    def _rows(self, plot):
+        """(lowest pitch, highest, height of the strips, place), place: pitch -> (top, height) of
+        its row, or of its mark in the strip above or below the guitar's range."""
         low, high = self._pitch_range()
-        row = plot.height()/(high-low+1)
-        y_of = lambda pitch: plot.bottom()-(pitch-low+1)*row
-        if self.show_range:
-            # Outside the guitar's range: shaded, so the user sees what must move.
-            shade = QColor(p.text)
-            shade.setAlphaF(.06 if not p.dark else .09)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(shade)
-            top_edge, bottom_edge = y_of(self.bounds[1]), y_of(self.bounds[0])+row
-            painter.drawRect(QRectF(plot.left(), plot.top(), plot.width(), top_edge-plot.top()))
-            painter.drawRect(QRectF(plot.left(), bottom_edge, plot.width(), plot.bottom()-bottom_edge))
-        painter.setPen(QPen(QColor(p.border), 1))
-        for pitch in range(low, high+1):
-            if pitch % 12 == 0:
-                y = y_of(pitch)+row
-                painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-        colours = [QColor(c) for c in p.notes]
-        past = [QColor(mix(c, p.sunken, .6)) for c in p.notes]
-        height = max(2., min(row*.82, 14.))
-        radius = min(3., height/2)
-        self._draw_marks(painter, plot, left, span, y_of, row, height, radius)
+        strip = self._strip()
+        bottom = plot.bottom()-strip
+        row = (plot.height()-2*strip)/(high-low+1)
+        above, below = (plot.top()+strip/2-4.5, 9.), (plot.bottom()-strip/2-4.5, 9.)
+
+        def place(pitch):
+            if strip and not low <= pitch <= high:
+                return above if pitch > high else below
+            return bottom-(min(high, max(low, pitch))-low+1)*row, row
+        return low, high, strip, place
+
+    def _draw_rows(self, painter, plot):
+        p = self.p
+        low, high, strip, place = self._rows(plot)
         painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(p.band))
+        for pitch in range(low, high+1):
+            if pitch % 12 in (1, 3, 6, 8, 10):
+                y, row = place(pitch)
+                painter.drawRect(QRectF(plot.left(), y, plot.width(), row))
+        painter.setBrush(QColor(p.outside))
+        for y in (plot.top(), plot.bottom()-strip) if strip else ():
+            painter.drawRect(QRectF(plot.left(), y, plot.width(), strip))
+
+    def _draw_notes(self, painter, plot, left, span):
+        p, now = self.p, self.position
+        self._draw_marks(painter, plot, left, span)
+        place = self._rows(plot)[3]
+        painter.setPen(Qt.NoPen)
+        ahead, gone = [QColor(c) for c in p.notes], [QColor(p.gone(c)) for c in p.notes]
+        sounding = []
         for n in self.notes_score.between(left, left+span):
+            y, row = place(n.pitch)
+            height = max(2., min(row-1., 16.))
             x0, x1 = self._x(n.start, left, span, plot), self._x(n.end, left, span, plot)
-            done = n.end <= self.position
-            painter.setBrush((past if done else colours)[n.lane % len(colours)])
-            y = y_of(n.pitch)+(row-height)/2
-            painter.drawRoundedRect(QRectF(x0, y, max(2., x1-x0-1), height), radius, radius)
-        size = min(5., max(3., row*.45))
+            box = QRectF(x0, y+(row-height)/2, max(2., x1-x0-1.5), height)
+            if n.start <= now < n.end:
+                sounding.append((box, n.lane))
+                continue
+            painter.setBrush((gone if n.end <= now else ahead)[n.lane % len(ahead)])
+            painter.drawRoundedRect(box, min(3., height/2), min(3., height/2))
+        for box, lane in sounding:
+            radius = min(3., box.height()/2)
+            draw_ring(painter, box, radius, p, p.stage)
+            painter.setBrush(QColor(p.notes[lane % len(p.notes)]))
+            painter.drawRoundedRect(box, radius, radius)
         for c in self.notes_score.crosses:
             if left <= c.start < left+span:
-                draw_cross(painter, self._x(c.start, left, span, plot)+size, y_of(c.pitch)+row/2, size,
-                           mix(p.text, p.sunken, .55) if c.start < self.position else p.text, c.played)
+                y, row = place(c.pitch)
+                size = min(5., max(3., row*.45))
+                draw_cross(painter, self._x(c.start, left, span, plot)+size, y+row/2, size,
+                           p.faint if c.start < now else p.text, c.played)
 
-    def _draw_marks(self, painter, plot, left, span, y_of, row, height, radius):
-        """Hollow outlines behind the notes: solid = original pitch of a moved
-        note, dashed = a note that is not played."""
-        if not self.marks.notes:
-            return
-        ink = QColor(self.p.text2)
-        ink.setAlphaF(.7)
+    def _draw_marks(self, painter, plot, left, span):
+        """Outlines behind the notes: solid = original pitch of a moved note, dashed = a note
+        that is not played."""
         painter.setBrush(Qt.NoBrush)
+        low, high, _, place = self._rows(plot)
+        pens = {}
+        for within in (True, False):
+            ink = QColor(self.p.text2)
+            ink.setAlphaF(.55 if within else .85)
+            for line in (Qt.SolidLine, Qt.DashLine):
+                pens[within, line] = QPen(ink, 1.2, line)
         for n in self.marks.between(left, left+span):
+            y, row = place(n.pitch)
             x0, x1 = self._x(n.start, left, span, plot), self._x(n.end, left, span, plot)
-            pen = QPen(ink, 1.2, Qt.DashLine if n.lane == DROPPED else Qt.SolidLine)
-            painter.setPen(pen)
-            y = y_of(n.pitch)+(row-height)/2
-            painter.drawRoundedRect(QRectF(x0+.6, y+.6, max(2., x1-x0-1.2), height-1.2), radius, radius)
+            height = max(3., min(row-2., 14.))
+            painter.setPen(pens[low <= n.pitch <= high, Qt.DashLine if n.lane == DROPPED else Qt.SolidLine])
+            painter.drawRoundedRect(QRectF(x0+.6, y+(row-height)/2, max(2., x1-x0-2.4), height), 3, 3)
 
     def _draw_pitch_labels(self, painter, plot):
-        p = self.p
-        low, high = self._pitch_range()
-        row = plot.height()/(high-low+1)
+        low, high, strip, place = self._rows(plot)
         painter.setFont(font(8.5))
-        painter.setPen(QColor(p.text2))
+        painter.setPen(QColor(self.p.text2))
+        right = Qt.AlignRight | Qt.AlignVCenter
         for pitch in range(low, high+1):
-            if pitch % 12 == 0:
-                y = plot.bottom()-(pitch-low+1)*row+row
-                painter.drawText(QRectF(0, y-9, self.GUTTER-8, 18), Qt.AlignRight | Qt.AlignVCenter, note_name(pitch))
+            y, row = place(pitch)
+            y += row/2
+            if pitch % 12 == 0 and (not strip or plot.top()+strip+8 <= y <= plot.bottom()-strip-8):
+                painter.drawText(QRectF(0, y-9, self.GUTTER-10, 18), right, note_name(pitch))
+        for y in (plot.top(), plot.bottom()-strip) if strip else ():
+            painter.drawText(QRectF(0, y, self.GUTTER-10, strip), right, tr('view.out_of_range'))
 
+    # Keys -----------------------------------------------------------------
     def _lane_y(self, plot, lane):
         step = plot.height()/len(STRING_KEYS)
         return plot.top()+(len(STRING_KEYS)-1-lane)*step, step
 
-    def _draw_keys(self, painter, plot, left, span):
-        p = self.p
-        painter.setPen(QPen(QColor(p.border), 1))
-        for lane in range(len(STRING_KEYS)):
+    def _draw_lanes(self, painter, plot):
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self.p.band))
+        for lane in range(1, len(STRING_KEYS), 2):
             top, step = self._lane_y(plot, lane)
-            painter.drawLine(QPointF(plot.left(), top+step/2), QPointF(plot.right(), top+step/2))
-        label_font = font(9, QFont.DemiBold)
+            painter.drawRect(QRectF(plot.left(), top, plot.width(), step))
+
+    def _draw_keys(self, painter, plot, left, span):
+        p, now = self.p, self.position
+        label_font = font(10, QFont.DemiBold)
         metrics = QFontMetricsF(label_font)
         painter.setFont(label_font)
         for n in self.keys_score.between(left, left+span):
@@ -480,34 +522,31 @@ class DetailView(QWidget):
             top, step = self._lane_y(plot, n.lane)
             starts = self._lane_starts.get(n.lane, ())
             i = bisect_right(starts, n.start+1e-6)
-            limit = self._x(starts[i], left, span, plot)-2 if i < len(starts) else plot.right()
+            limit = self._x(starts[i], left, span, plot)-3 if i < len(starts) else plot.right()
             x0 = self._x(n.start, left, span, plot)
             x1 = max(x0+4, min(self._x(n.end, left, span, plot), limit))
             x1 = max(x1, min(x0+22, limit))
-            height = min(step*.66, 26.)
+            height = min(step*.62, 40.)
             chip = QRectF(x0, top+(step-height)/2, max(3., x1-x0), height)
             colour = p.notes[n.lane % len(p.notes)]
-            done = n.start < self.position-1e-6
-            fill = mix(colour, p.sunken, .6) if done else colour
+            past = n.end <= now
+            fill = p.gone(colour) if past else colour
+            radius = min(6., height/2, chip.width()/2)
+            if n.start <= now < n.end:
+                draw_ring(painter, chip, radius, p, p.stage)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(fill))
-            painter.drawRoundedRect(chip, min(5., height/2), min(5., height/2))
+            painter.drawRoundedRect(chip, radius, radius)
             label = FRET_KEYS[n.fret].upper()
-            if chip.width() >= metrics.horizontalAdvance(label)+8:
-                painter.setPen(QColor(readable_on(fill, p)))
+            if chip.width() >= metrics.horizontalAdvance(label)+6:
+                painter.setPen(QColor(p.text2 if past else readable_on(fill)))
                 painter.drawText(chip, Qt.AlignCenter, label)
 
     def _draw_string_labels(self, painter, plot):
-        p = self.p
-        painter.setFont(font(9, QFont.DemiBold))
         for lane, key in enumerate(STRING_KEYS):
             top, step = self._lane_y(plot, lane)
-            box = QRectF(self.GUTTER-34, top+step/2-11, 24, 22)
-            painter.setPen(QPen(QColor(p.border), 1))
-            painter.setBrush(QColor(p.surface))
-            painter.drawRoundedRect(box, 5, 5)
-            painter.setPen(QColor(p.text))
-            painter.drawText(box, Qt.AlignCenter, key.upper())
+            size = min(30., step*.8)
+            draw_key(painter, QRectF(16, top+(step-size)/2, 30, size), key.upper(), self.p, self.p.notes[lane])
 
     # -- input ----------------------------------------------------------
     def mousePressEvent(self, event):
